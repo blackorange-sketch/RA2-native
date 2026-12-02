@@ -93,6 +93,7 @@ void mapTo(float sx, float sy)
 // the minimap in the top right corner of the in-game HUD (the HUD scales with the back buffer height)
 bool inRadar(int x, int y) { return x >= bw - bh * 275 / 1000 && x <= bw - bh * 15 / 1000 && y >= bh * 10 / 1000 && y <= bh * 280 / 1000; }
 
+constexpr bool kOnScreenButtons = false;
 // gesture state
 int prevCount = 0;
 int64_t downAt = 0, twoAt = 0;
@@ -637,6 +638,7 @@ void onMouse(int action, float x, float y, int buttons, float vscroll)
 	buttons &= 7;
 	int changed = buttons ^ held;
 	if ((changed & 1) && (buttons & 1))
+	if (kOnScreenButtons)
 	{
 		int bx, by, bw2, bh2;
 		kbButtonRect(bx, by, bw2, bh2);
@@ -751,12 +753,15 @@ void onTouch(int action, int idx, int count, const float* xs, const float* ys)
 	std::lock_guard<std::mutex> g(mu);
 	enum { DOWN = 0, UP = 1, MOVE = 2, CANCEL = 3, PDOWN = 5, PUP = 6 };
 	int64_t now = nowMs();
+	// RA2: the on-screen key panels and the keyboard button are not drawn yet, so they take no touches
+	if (kOnScreenButtons)
 	{
 		std::vector<hud::KeyEv> kev;
 		bool used = hud::onTouch(action, idx, count, xs, ys, kev);
 		applyKeyEvs(kev);   // (Alt arrives as WM_SYSKEYDOWN/UP with the context bit, as on Windows)
 		if (used) { swallow = (action == 0 || action == 5) ? true : swallow; if (action == 1 || action == 3) swallow = false; return; }
 	}
+	if (kOnScreenButtons)
 	{
 		int bx, by, bw2, bh2;
 		kbButtonRect(bx, by, bw2, bh2);
@@ -835,14 +840,14 @@ void onTouch(int action, int idx, int count, const float* xs, const float* ys)
 			{
 				twoMoved = true; twoPan = true;
 				mapTo(twoStartX, twoStartY); push(WM_MOUSEMOVE, mouseFlags(), xy(), 0);
-				mDown = true; push(WM_MBUTTONDOWN, mouseFlags(), xy(), 0); panBegin(twoStartX, twoStartY);
+				rDown = true; push(WM_RBUTTONDOWN, mouseFlags(), xy(), 0); panBegin(twoStartX, twoStartY);   // RA2 scrolls with the right button
 			}
-			if (twoPan) panMove(cx, cy, true);
+			if (twoPan) panMove(cx, cy);
 		}
 	}
 	else if (action == PUP)
 	{
-		if (count == 2 && twoPan) { twoPan = false; if (mDown) { mDown = false; push(WM_MBUTTONUP, mouseFlags(), xy(), 30); } }
+		if (count == 2 && twoPan) { twoPan = false; if (rDown) { rDown = false; push(WM_RBUTTONUP, mouseFlags(), xy(), 30); } }
 		else if (count == 2 && !twoMoved && now - twoAt < 350)
 		{
 			// a tap of two fingers = cancel / command (right click)

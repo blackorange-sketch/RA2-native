@@ -1,0 +1,409 @@
+// Android shell for RA2 Native: NativeActivity glue, storage permission, finding the game folder (gamemd.exe with
+// its MIX files), the on-screen log console, and showing the game's picture letterboxed with touch input.
+#include <android/log.h>
+#include <android/native_activity.h>
+#include <android/window.h>
+#include <android_native_app_glue.h>
+#include <dirent.h>
+#include <jni.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "font8x16.h"
+#include "game_build.h"
+#include "gfx.h"
+#include "input.h"
+#include "launch.h"
+
+namespace
+{
+std::mutex lineMu;
+std::deque<std::string> lines;
+std::atomic<bool> dirty{true}, started{false}, fatal{false};
+ANativeWindow* window = nullptr;
+android_app* gApp = nullptr;
+
+void pushLine(const std::string& s)
+{
+	std::lock_guard<std::mutex> l(lineMu);
+	lines.push_back(s);
+	while (lines.size() > 400) lines.pop_front();
+	dirty = true;
+}
+
+void logSink(const char* s)
+{
+	__android_log_print(ANDROID_LOG_INFO, "RA2", "%s", s);
+	if (!strncmp(s, "FATAL", 5)) fatal = true;
+	pushLine(s);
+}
+
+bool exists(const std::string& p) { struct stat st; return stat(p.c_str(), &st) == 0; }
+std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
+
+// gamemd.exe directly inside dir (case-insensitive); empty if none
+std::string gameIn(const std::string& dir)
+{
+	if (DIR* d = opendir(dir.c_str()))
+	{
+		while (auto* e = readdir(d))
+			if (lower(e->d_name) == gb::kExe) { std::string r = dir + "/" + e->d_name; closedir(d); return r; }
+		closedir(d);
+	}
+	return "";
+}
+
+// Looks for gamemd.exe up to three folder levels below /sdcard.
+std::string findGame()
+{
+	std::vector<std::pair<std::string, int>> q = {{"/sdcard", 0}};
+	for (size_t i = 0; i < q.size() && i < 30000; i++)
+	{
+		DIR* d = opendir(q[i].first.c_str());
+		if (!d) continue;
+		while (auto* e = readdir(d))
+		{
+			std::string n = e->d_name;
+			if (n == "." || n == "..") continue;
+			std::string full = q[i].first + "/" + n;
+			if (lower(n) == gb::kExe) { closedir(d); return full; }
+			if (e->d_type == DT_DIR && q[i].second < 3 && lower(n) != "android" && n[0] != '.') q.push_back({full, q[i].second + 1});
+		}
+		closedir(d);
+	}
+	return "";
+}
+
+// ---- in-app folder picker (NativeActivity has no Java side for the system picker's result)
+struct PickEntry { std::string label, path; int kind; };   // kind: 0 folder, 1 up, 2 use this folder
+bool picking = false;
+std::string pickDir = "/sdcard", savedFile;
+std::vector<PickEntry> pickEntries;
+int pickScroll = 0, pickCh = 32;
+
+void rebuildPick()
+{
+	pickEntries.clear();
+	pickScroll = 0;
+	if (!gameIn(pickDir).empty()) pickEntries.push_back({"[ USE THIS FOLDER ]", pickDir, 2});
+	if (pickDir != "/" && pickDir != "/sdcard") pickEntries.push_back({"[ .. up ]", pickDir.substr(0, pickDir.rfind('/')), 1});
+	std::vector<std::string> names;
+	if (DIR* d = opendir(pickDir.c_str()))
+	{
+		while (auto* e = readdir(d))
+		{
+			std::string n = e->d_name;
+			if (n[0] == '.') continue;
+			struct stat st;
+			if (stat((pickDir + "/" + n).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) names.push_back(n);
+		}
+		closedir(d);
+	}
+	std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) { return lower(a) < lower(b); });
+	for (auto& n : names) pickEntries.push_back({n + "/", pickDir + "/" + n, 0});
+	dirty = true;
+}
+
+void startPicking()
+{
+	picking = true;
+	if (!exists(pickDir)) pickDir = "/sdcard";
+	rebuildPick();
+}
+
+// ---- JNI: soft keyboard (MainActivity's invisible EditText) and the storage permission
+void jniChar(JNIEnv*, jclass, jint cu) { input::onChar((unsigned)cu); }
+void jniKey(JNIEnv*, jclass, jint k, jboolean down) { input::onKey(down, k, 0); }
+
+void registerNatives(android_app* app)
+{
+	JNIEnv* env = nullptr;
+	app->activity->vm->AttachCurrentThread(&env, nullptr);
+	jclass cls = env->GetObjectClass(app->activity->clazz);
+	static const JNINativeMethod m[] = {{"nativeChar", "(I)V", (void*)jniChar}, {"nativeKey", "(IZ)V", (void*)jniKey}};
+	if (env->RegisterNatives(cls, m, 2) != 0) { env->ExceptionClear(); rt::log("keyboard: RegisterNatives failed"); }
+	app->activity->vm->DetachCurrentThread();
+}
+
+void toggleKeyboard(android_app* app)
+{
+	JNIEnv* env = nullptr;
+	app->activity->vm->AttachCurrentThread(&env, nullptr);
+	jclass cls = env->GetObjectClass(app->activity->clazz);
+	jmethodID mid = env->GetMethodID(cls, "toggleKeyboard", "()V");
+	if (mid) env->CallVoidMethod(app->activity->clazz, mid);
+	if (env->ExceptionCheck()) { env->ExceptionClear(); rt::log("keyboard: toggle failed"); }
+	app->activity->vm->DetachCurrentThread();
+}
+
+bool hasAllFilesAccess(android_app* app)
+{
+	if (android_get_device_api_level() < 30) return true;
+	JNIEnv* env = nullptr;
+	app->activity->vm->AttachCurrentThread(&env, nullptr);
+	jclass cls = env->FindClass("android/os/Environment");
+	jmethodID m = env->GetStaticMethodID(cls, "isExternalStorageManager", "()Z");
+	bool ok = env->CallStaticBooleanMethod(cls, m);
+	app->activity->vm->DetachCurrentThread();
+	return ok;
+}
+
+void requestAllFilesAccess(android_app* app)
+{
+	JNIEnv* env = nullptr;
+	app->activity->vm->AttachCurrentThread(&env, nullptr);
+	jclass uriCls = env->FindClass("android/net/Uri");
+	jmethodID parse = env->GetStaticMethodID(uriCls, "parse", "(Ljava/lang/String;)Landroid/net/Uri;");
+	jclass ctxCls = env->GetObjectClass(app->activity->clazz);
+	jstring pkg = (jstring)env->CallObjectMethod(app->activity->clazz, env->GetMethodID(ctxCls, "getPackageName", "()Ljava/lang/String;"));
+	const char* pc = env->GetStringUTFChars(pkg, nullptr);
+	std::string pkgUri = std::string("package:") + pc;
+	env->ReleaseStringUTFChars(pkg, pc);
+	jobject uri = env->CallStaticObjectMethod(uriCls, parse, env->NewStringUTF(pkgUri.c_str()));
+	jclass intentCls = env->FindClass("android/content/Intent");
+	jmethodID ctor = env->GetMethodID(intentCls, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V");
+	jobject intent = env->NewObject(intentCls, ctor, env->NewStringUTF("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION"), uri);
+	env->CallVoidMethod(app->activity->clazz, env->GetMethodID(ctxCls, "startActivity", "(Landroid/content/Intent;)V"), intent);
+	if (env->ExceptionCheck()) env->ExceptionClear();
+	app->activity->vm->DetachCurrentThread();
+}
+
+// ---- the console (log lines, or the folder picker), painted on the CPU at screen size
+void drawConsole()
+{
+	int W = gfx::width(), H = gfx::height();
+	if (W <= 0 || H <= 0) return;
+	static std::vector<uint32_t> px;
+	px.assign((size_t)W * H, 0xff181410);   // (RGBA in memory: dark blue-grey)
+	const int scale = picking ? 3 : (W >= 1600 ? 2 : 1), cw = 8 * scale, ch = 16 * scale;
+	pickCh = ch;
+	int cols = W / cw - 1, rows = H / ch - 2;
+	auto text = [&](int row, const std::string& s, uint32_t color) {
+		for (int i = 0; i < (int)s.size() && i < cols; i++)
+		{
+			unsigned char c = s[i];
+			if (c < 32 || c > 126) c = '?';
+			for (int gy = 0; gy < 16; gy++)
+				for (int gx = 0; gx < 8; gx++)
+					if (kFont8x16[c - 32][gy] >> (7 - gx) & 1)
+						for (int sy = 0; sy < scale; sy++)
+							for (int sx = 0; sx < scale; sx++)
+							{
+								int X = (i + 1) * cw + gx * scale + sx, Y = (row + 1) * ch + gy * scale + sy;
+								if (X < W && Y < H) px[(size_t)Y * W + X] = color;
+							}
+		}
+	};
+	if (picking)
+	{
+		text(0, "Game folder (with gamemd.exe): " + pickDir, 0xffffd47f);
+		for (int r = 0; r < rows - 1; r++)
+		{
+			int i = pickScroll + r;
+			if (i >= (int)pickEntries.size()) break;
+			text(r + 1, pickEntries[i].label, pickEntries[i].kind == 0 ? 0xffd8d8d8 : 0xff80ff80);
+		}
+	}
+	else
+	{
+		text(0, "RA2 Native - tap here to choose the game folder", 0xffffd47f);
+		std::lock_guard<std::mutex> l(lineMu);
+		int n = (int)lines.size(), first = std::max(0, n - (rows - 1));
+		for (int i = first; i < n; i++)
+		{
+			const std::string& s = lines[i];
+			text(i - first + 1, s, s.rfind("FATAL", 0) == 0 ? 0xff6060ff : 0xffd8d8d8);
+		}
+	}
+	gfx::postOverlay(px.data(), W, H);
+}
+
+// the picture fitted into the screen with its aspect kept; touches map through the same rectangle
+void layout()
+{
+	int pw, ph, sw = gfx::width(), sh = gfx::height();
+	if (!gfx::picture(pw, ph) || sw <= 0 || sh <= 0) return;
+	int w = sw, h = sh;
+	if ((int64_t)sw * ph > (int64_t)sh * pw) w = (int)((int64_t)sh * pw / ph); else h = (int)((int64_t)sw * ph / pw);
+	int x = (sw - w) / 2, y = (sh - h) / 2;
+	gfx::setViewport(x, y, w, h);
+	input::setScreen(sw, sh);
+	input::setView(x, y, w, h, pw, ph);
+}
+
+void startGame(const std::string& game)
+{
+	rt::config.gameRoot = game.substr(0, game.rfind('/'));
+	pushLine("game: " + game);
+	started = true;
+	rt::spawnHostThread([game] {
+		int code = rt::launch(game);
+		rt::log("game exited with code %d", code);
+		_exit(0);
+	}, 256u << 20);
+}
+
+bool gameShown() { return started && !fatal && !picking; }
+
+float downY = 0, lastY = 0;
+bool dragged = false;
+int fingers = 0;
+int64_t threeAt = 0;
+
+int32_t onInput(android_app*, AInputEvent* ev)
+{
+	if (gameShown())
+	{
+		int32_t src = AInputEvent_getSource(ev);
+		if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_KEY)
+		{
+			int k = AKeyEvent_getKeyCode(ev), a = AKeyEvent_getAction(ev);
+			if (k == AKEYCODE_VOLUME_UP || k == AKEYCODE_VOLUME_DOWN || k == AKEYCODE_VOLUME_MUTE) return 0;
+			if (k == AKEYCODE_BACK && (src & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE) return 1;   // a mouse's right button
+			// BACK = Esc (skips videos, opens the in-game menu)
+			if (a == AKEY_EVENT_ACTION_DOWN || a == AKEY_EVENT_ACTION_UP) input::onKey(a == AKEY_EVENT_ACTION_DOWN, k, AKeyEvent_getMetaState(ev));
+			return 1;
+		}
+		if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_MOTION)
+		{
+			int32_t raw = AMotionEvent_getAction(ev);
+			int act = raw & AMOTION_EVENT_ACTION_MASK, idx = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+			if ((src & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE || AMotionEvent_getToolType(ev, 0) == AMOTION_EVENT_TOOL_TYPE_MOUSE)
+			{
+				input::onMouse(act, AMotionEvent_getX(ev, 0), AMotionEvent_getY(ev, 0), AMotionEvent_getButtonState(ev), AMotionEvent_getAxisValue(ev, AMOTION_EVENT_AXIS_VSCROLL, 0));
+				return 1;
+			}
+			if (act == AMOTION_EVENT_ACTION_HOVER_MOVE || act == AMOTION_EVENT_ACTION_HOVER_ENTER || act == AMOTION_EVENT_ACTION_HOVER_EXIT || act == AMOTION_EVENT_ACTION_SCROLL) return 1;
+			int n = (int)std::min<size_t>(AMotionEvent_getPointerCount(ev), 5);
+			// three fingers at once: the soft keyboard (names, chat)
+			if (act == AMOTION_EVENT_ACTION_POINTER_DOWN && n == 3) toggleKeyboard(gApp);
+			float xs[5], ys[5];
+			for (int i = 0; i < n; i++) { xs[i] = AMotionEvent_getX(ev, i); ys[i] = AMotionEvent_getY(ev, i); }
+			input::onTouch(act, idx, n, xs, ys);
+			return 1;
+		}
+		return 0;
+	}
+	if (AInputEvent_getType(ev) != AINPUT_EVENT_TYPE_MOTION) return 0;
+	int act = AMotionEvent_getAction(ev) & AMOTION_EVENT_ACTION_MASK;
+	float y = AMotionEvent_getY(ev, 0);
+	if (act == AMOTION_EVENT_ACTION_DOWN) { downY = lastY = y; dragged = false; }
+	else if (act == AMOTION_EVENT_ACTION_MOVE && picking)
+	{
+		if (fabsf(y - downY) > pickCh / 2) dragged = true;
+		int rowsMoved = (int)((lastY - y) / pickCh);
+		if (rowsMoved != 0)
+		{
+			pickScroll = std::max(0, std::min(pickScroll + rowsMoved, std::max(0, (int)pickEntries.size() - 1)));
+			lastY = y;
+			dirty = true;
+		}
+	}
+	else if (act == AMOTION_EVENT_ACTION_UP && !dragged)
+	{
+		int line = (int)(y / pickCh) - 1;   // line 0 is the header
+		if (!picking) { if (line < 0) startPicking(); }
+		else if (line >= 0)
+		{
+			int i = pickScroll + line;
+			if (i < (int)pickEntries.size())
+			{
+				PickEntry e = pickEntries[i];
+				if (e.kind == 2)
+				{
+					std::string game = gameIn(e.path);
+					if (FILE* f = fopen(savedFile.c_str(), "w")) { fputs(game.c_str(), f); fclose(f); }
+					picking = false;
+					dirty = true;
+					if (started) pushLine("Folder saved: " + game + " - restart the app to use it.");
+					else startGame(game);
+				}
+				else { pickDir = e.path; rebuildPick(); }
+			}
+		}
+		else rebuildPick();
+	}
+	return 1;
+}
+
+void onCmd(android_app* app, int32_t cmd)
+{
+	if (cmd == APP_CMD_INIT_WINDOW) { window = app->window; gfx::setWindow(window); dirty = true; }
+	if (cmd == APP_CMD_TERM_WINDOW) { gfx::setWindow(nullptr); window = nullptr; }
+	if (cmd == APP_CMD_PAUSE && started) rt::setBackground(true);
+	if (cmd == APP_CMD_RESUME) rt::setBackground(false);
+}
+}
+
+void android_main(android_app* app)
+{
+	gApp = app;
+	registerNatives(app);
+	app->onAppCmd = onCmd;
+	app->onInputEvent = onInput;
+	ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+	std::string data = app->activity->internalDataPath ? app->activity->internalDataPath : "/data/local/tmp";
+	savedFile = data + "/gamepath.txt";
+	rt::logHook = logSink;
+	rt::config.dataRoot = data;
+	rt::config.logFile = "/sdcard/ra2_native.log";
+	unlink(rt::config.logFile.c_str());
+	bool asked = false;
+	int tick = 0;
+
+	while (!app->destroyRequested)
+	{
+		int ev;
+		android_poll_source* src;
+		// while the game runs the loop shows its pictures (the swap waits for the display); otherwise ~10 times a second
+		int timeout = gameShown() ? 4 : 100;
+		while (ALooper_pollOnce(timeout, nullptr, &ev, (void**)&src) >= 0)
+		{
+			if (src) src->process(app, src);
+			timeout = 0;
+		}
+		if (!started && window && !picking && tick % 10 == 0)
+		{
+			if (!hasAllFilesAccess(app))
+			{
+				if (!asked) { asked = true; pushLine("Grant 'All files access' to RA2 Native in Settings, then return here."); requestAllFilesAccess(app); }
+			}
+			else
+			{
+				std::string game;
+				if (FILE* f = fopen(savedFile.c_str(), "r")) { char buf[1024] = {}; if (fgets(buf, sizeof buf, f)) game = buf; fclose(f); }
+				if (game.empty() || !exists(game)) game = findGame();
+				if (game.empty())
+				{
+					pushLine("gamemd.exe not found: copy the game folder (Red Alert 2 / Yuri's Revenge with its .mix files) to the phone and pick it.");
+					startPicking();
+				}
+				else startGame(game);
+			}
+		}
+		tick++;
+		if (!window) continue;
+		if (gameShown())
+		{
+			layout();
+			gfx::drawOverlayAndPresent();
+		}
+		else if (dirty.exchange(false))
+		{
+			drawConsole();
+			gfx::setViewport(0, 0, 0, 0);
+			gfx::drawOverlayAndPresent(true);
+		}
+	}
+	if (started) _exit(0);
+}

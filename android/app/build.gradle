@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'org.ra2native'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'org.ra2native'
+        minSdk 29
+        targetSdk 34
+        versionCode((project.findProperty('versionCode') ?: '1') as Integer)
+        versionName(project.findProperty('versionName') ?: 'dev')
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                arguments "-DCMAKE_BUILD_TYPE=Release", "-DLIFTED_DIR=" + (project.findProperty('liftedDir') ?: ''),
+                          "-DFFMPEG_DIR=" + (project.findProperty('ffmpegDir') ?: ''),
+                          *(project.hasProperty('useCcache') ? ["-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "-DCMAKE_C_COMPILER_LAUNCHER=ccache"] : [])
+                cppFlags '-std=c++17'
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake { path 'src/main/cpp/CMakeLists.txt' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    signingConfigs {
+        // a fixed key so every CI build is signed the same way and installs over the previous one
+        main {
+            storeFile file('ra2native.keystore')
+            storePassword 'ra2native'
+            keyAlias 'ra2native'
+            keyPassword 'ra2native'
+        }
+    }
+    buildTypes {
+        debug { debuggable true; signingConfig signingConfigs.main }
+    }
+}

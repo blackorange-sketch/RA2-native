@@ -1,0 +1,100 @@
+name: Android APK
+
+# Builds RA2 Native for arm64 Android. The owner's gamemd.exe comes from the PRIVATE repo blackorange-sketch/ra2-private
+# (GAME_REPO_TOKEN secret). The APK holds code recompiled from it, so it is published only to that private repo's
+# release "apk" (the token needs write access to its contents) - never here.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['runtime/**', 'tools/**', 'android/**', '.github/workflows/android.yml']
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - name: Accept Android licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+
+      - name: Fetch gamemd.exe
+        env: { TOKEN: '${{ secrets.GAME_REPO_TOKEN }}' }
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::GAME_REPO_TOKEN secret is not set"; exit 1; }
+          git clone -q --depth 1 "https://x-access-token:${TOKEN}@github.com/blackorange-sketch/ra2-private" priv
+          mkdir -p game && cp priv/yr/gamemd.exe game/ && rm -rf priv
+          sha1sum game/gamemd.exe
+
+      - name: Build Capstone
+        run: |
+          git clone -q https://github.com/capstone-engine/capstone
+          git -C capstone checkout -q 04fd70b5456c20fc27d1f2b62d6ed0820fc6b081
+          cmake -S capstone -B capstone/b -DCMAKE_BUILD_TYPE=Release -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF -DCAPSTONE_X86_SUPPORT=ON -DCAPSTONE_BUILD_SHARED_LIBS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF -DCAPSTONE_BUILD_CSTEST=OFF -DCAPSTONE_BUILD_LEGACY_TESTS=OFF >/dev/null
+          cmake --build capstone/b -j4 >/dev/null
+
+      - name: Analyze and lift
+        run: |
+          g++ -O2 -std=c++17 -Icapstone/include tools/analyze.cpp capstone/b/libcapstone.a -o analyze
+          g++ -O2 -std=c++17 -Icapstone/include tools/lift.cpp tools/lift_pe.cpp capstone/b/libcapstone.a -o lift_pe
+          ./analyze game/gamemd.exe game/yr | head -5
+          mkdir -p lifted
+          # RA3_HOOKS: 4068e0 = the game's debug log (printed as "game: ..." lines)
+          RA3_HOOKS=4068e0 ./lift_pe game/gamemd.exe game/yr.functions.txt --emit-dir lifted 64 | grep -E "^functions" | head -3
+          ls lifted | wc -l
+
+      # FFmpeg with only the Bink demuxer and decoders, for Android arm64 (cached: it changes only with the script)
+      - uses: actions/cache@v4
+        id: ffcache
+        with:
+          path: ffmpeg-android
+          key: ffmpeg-n7.1-${{ hashFiles('tools/build_ffmpeg.sh') }}
+      - name: Build FFmpeg (Bink only)
+        if: steps.ffcache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 -b n7.1 https://github.com/FFmpeg/FFmpeg.git ffsrc
+          tools/build_ffmpeg.sh ffsrc "$PWD/ffmpeg-android" "$ANDROID_NDK_LATEST_HOME"
+          rm -rf ffmpeg-android/build
+
+      - name: Set up ccache
+        run: for i in 1 2 3; do sudo apt-get install -y ccache >/dev/null && break; sleep 20; sudo apt-get update >/dev/null || true; done; true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-ra2-${{ github.sha }}
+          restore-keys: ccache-ra2-
+
+      - name: Stamp build id
+        run: |
+          echo '#define RA2_BUILD_ID "${{ github.sha }}"' > runtime/build_id.h
+          echo '#define RA2_VERSION "nightly"' >> runtime/build_id.h
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          export CCACHE_DIR=$HOME/.ccache CCACHE_NODIRECT=1 CCACHE_COMPILERCHECK=string:ndk CCACHE_MAXSIZE=2G
+          CC_OPT=""; command -v ccache >/dev/null && CC_OPT="-PuseCcache=1"
+          gradle assembleDebug -PversionName=nightly -PversionCode=${{ github.run_number }} -PliftedDir=${{ github.workspace }}/lifted -PffmpegDir=${{ github.workspace }}/ffmpeg-android $CC_OPT --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../ra2-native.apk
+          ls -la ../ra2-native.apk
+          command -v ccache >/dev/null && ccache -s | head -6 || true
+
+      - name: Publish to the private repo
+        env: { GH_TOKEN: '${{ secrets.GAME_REPO_TOKEN }}' }
+        run: |
+          R=blackorange-sketch/ra2-private
+          NOTES="RA2 Native test build of RA2-native ${GITHUB_SHA::7} ($(date -u +%F\ %H:%M) UTC). Android 10+, arm64. SHA-256 $(sha256sum ra2-native.apk | cut -d' ' -f1)"
+          gh release view apk -R $R >/dev/null 2>&1 || gh release create apk -R $R --title "RA2 Native APK" --notes "test builds" --prerelease \
+            || { echo "::error::cannot create a release in $R: GAME_REPO_TOKEN needs Contents: write on it"; exit 1; }
+          gh release upload apk ra2-native.apk -R $R --clobber
+          gh release edit apk -R $R --notes "$NOTES"

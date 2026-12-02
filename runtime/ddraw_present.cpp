@@ -29,11 +29,8 @@ void present(const uint16_t* px, int w, int h, int pitch)
 {
 	uint64_t n = ++gFrames;
 #ifdef __ANDROID__
-	// at most ~60 pictures a second reach the screen (the game also blits small parts of the screen)
-	static auto last = std::chrono::steady_clock::now() - std::chrono::seconds(1);
-	auto now = std::chrono::steady_clock::now();
-	if (now - last < std::chrono::milliseconds(15)) return;
-	last = now;
+	// every picture is posted (the platform thread shows the latest one at the display's rate): skipping one could leave
+	// a stale picture on the screen once the game stops drawing
 	static std::vector<uint32_t> buf;
 	buf.resize((size_t)w * h);
 	for (int y = 0; y < h; y++)
