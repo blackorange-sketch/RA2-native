@@ -51,6 +51,6 @@ jobs:
         run: |
           CXX="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
           $CXX --version | head -1
-          ls lifted/lifted_*.cpp | head -64 | xargs -P 4 -I{} sh -c "$CXX -std=c++17 -O1 -w -c -Iruntime -Ilifted {} -o {}.o || echo FAIL {}"
-          echo "objects: $(ls lifted/*.o | wc -l) of $(ls lifted/lifted_*.cpp | wc -l)"
-          [ "$(ls lifted/*.o | wc -l)" = "$(ls lifted/lifted_*.cpp | wc -l)" ]
+          ls lifted/*.cpp | xargs -P 4 -I{} sh -c "$CXX -std=c++17 -O1 -w -c -Iruntime -Ilifted {} -o {}.o || echo FAIL {}"
+          echo "objects: $(ls lifted/*.o | wc -l) of $(ls lifted/*.cpp | wc -l)"
+          [ "$(ls lifted/*.o | wc -l)" = "$(ls lifted/*.cpp | wc -l)" ]
