@@ -331,6 +331,11 @@ void dispatch(CPU* c)
 	{
 		if (is("Lock"))
 		{
+			if (const char* t = getenv("RA2_TRACELOCK"))
+			{
+				static int n = 0;
+				if (++n == atoi(t)) { log("ring at Lock #%d of %08x:", n, self); traceDumpCurrent(256); }
+			}
 			// (rect, desc, flags, event)
 			putDesc(ARG(2), o, true);
 			if (ARG(1))

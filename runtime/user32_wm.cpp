@@ -100,7 +100,9 @@ uint32_t send(CPU* c, uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp)
 	}
 	static const bool msglog = getenv("RA2_MSGLOG") != nullptr;
 	if (msglog && msg != WM_TIMER && msg != 0x4e3 && msg != 0x4e4) log("send %x msg %x wp %x lp %x", hwnd, msg, wp, lp);
-	return callGuestRet(c, proc, {hwnd, msg, wp, lp}, 16);
+	uint32_t r = callGuestRet(c, proc, {hwnd, msg, wp, lp}, 16);
+	if (msg == WM_DRAWITEM && getenv("RA2_TRACEDRAW")) { static int n = 0; if (++n == atoi(getenv("RA2_TRACEDRAW"))) { log("ring after WM_DRAWITEM #%d (id %x):", n, wp); traceDumpCurrent(256); } }
+	return r;
 }
 void notifyParent(CPU* c, Win* w, uint32_t code)
 {
