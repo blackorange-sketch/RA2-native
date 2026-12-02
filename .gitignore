@@ -1,0 +1,10 @@
+*.game
+*.exe
+*.big
+build/
+out*
+runtime/build_id.h
+runtime/steam_ifaces.inc
+*.mix
+lifted*/
+game/

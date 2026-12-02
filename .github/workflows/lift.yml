@@ -1,0 +1,56 @@
+name: Lift check
+
+# Fetches the owner's gamemd.exe from the PRIVATE repo blackorange-sketch/ra2-private (GAME_REPO_TOKEN secret),
+# analyses and lifts it, and checks that the generated code compiles for arm64.
+# Nothing derived from the game is uploaded: only counts and import names go to the log.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['runtime/**', 'tools/**', '.github/workflows/lift.yml']
+
+jobs:
+  lift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch gamemd.exe
+        env: { TOKEN: '${{ secrets.GAME_REPO_TOKEN }}' }
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::GAME_REPO_TOKEN secret is not set (needs read access to blackorange-sketch/ra2-private)"; exit 1; }
+          git clone -q --depth 1 "https://x-access-token:${TOKEN}@github.com/blackorange-sketch/ra2-private" priv
+          mkdir -p game && cp priv/yr/gamemd.exe game/ && rm -rf priv
+          sha1sum game/gamemd.exe
+
+      - name: Build Capstone
+        run: |
+          git clone -q https://github.com/capstone-engine/capstone
+          git -C capstone checkout -q 04fd70b5456c20fc27d1f2b62d6ed0820fc6b081
+          cmake -S capstone -B capstone/b -DCMAKE_BUILD_TYPE=Release -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF -DCAPSTONE_X86_SUPPORT=ON -DCAPSTONE_BUILD_SHARED_LIBS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF -DCAPSTONE_BUILD_CSTEST=OFF -DCAPSTONE_BUILD_LEGACY_TESTS=OFF >/dev/null
+          cmake --build capstone/b -j4 >/dev/null
+
+      - name: Analyze and lift
+        run: |
+          g++ -O2 -std=c++17 -Icapstone/include tools/analyze.cpp capstone/b/libcapstone.a -o analyze
+          g++ -O2 -std=c++17 -Icapstone/include tools/lift.cpp tools/lift_pe.cpp capstone/b/libcapstone.a -o lift_pe
+          ./analyze game/gamemd.exe game/yr | head -25
+          mkdir -p lifted
+          ./lift_pe game/gamemd.exe game/yr.functions.txt --emit-dir lifted 64 | grep -E "^functions|unsupported by|^  [a-z(]" | head -20
+          ls lifted | wc -l; du -sh lifted
+
+      - name: Imports the runtime does not implement yet
+        run: |
+          pip install --quiet --break-system-packages capstone==5.0.1
+          python3 tools/missing_imports.py game/gamemd.exe runtime > missing.txt || true
+          echo "missing: $(grep -c '!' missing.txt)"
+          awk -F'!' '/!/{gsub(/ /,"",$1); print $1}' missing.txt | sort | uniq -c | sort -rn
+          cat missing.txt
+
+      - name: Compile check (arm64, NDK clang)
+        run: |
+          CXX="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
+          $CXX --version | head -1
+          ls lifted/lifted_*.cpp | head -64 | xargs -P 4 -I{} sh -c "$CXX -std=c++17 -O1 -w -c -Iruntime -Ilifted {} -o {}.o || echo FAIL {}"
+          echo "objects: $(ls lifted/*.o | wc -l) of $(ls lifted/lifted_*.cpp | wc -l)"
+          [ "$(ls lifted/*.o | wc -l)" = "$(ls lifted/lifted_*.cpp | wc -l)" ]
