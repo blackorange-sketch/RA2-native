@@ -8,3 +8,4 @@ runtime/steam_ifaces.inc
 *.mix
 lifted*/
 game/
+__pycache__/
