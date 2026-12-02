@@ -286,71 +286,13 @@ IMP_STD(K, SizeofResource, 2) { SET(ARG(1) ? guest::load<uint32_t>(ARG(1) + 4) :
 namespace rt { void uiUnmap(int&, int&) {} }   // the interface is not enlarged (yet)
 
 // ================= USER32 (ANSI windows; one real window: the game's)
-extern uint32_t wndProc;   // input.cpp
-IMP_ID(U, "RegisterClassA", RegisterClassA, 4)
-{
-	uint32_t wc = ARG(0);
-	if (wc) { wndProc = guest::load<uint32_t>(wc + 4); log("RegisterClassA: wndproc %x class %s", wndProc, gstr(guest::load<uint32_t>(wc + 36)).c_str()); }
-	SET(0xc001);
-}
-IMP_ID(U, "CreateWindowExA", CreateWindowExA, 48)
-{
-	log("CreateWindowExA(class %s, title %s, style %x, %d,%d %dx%d)", ARG(1) >= 0x10000 ? gstr(ARG(1)).c_str() : "#", ARG(2) ? gstr(ARG(2)).c_str() : "", ARG(3),
-		(int)ARG(4), (int)ARG(5), (int)ARG(6), (int)ARG(7));
-	// the window procedure sees WM_NCCREATE and WM_CREATE like on Windows (the game creates objects there)
-	if (wndProc)
-	{
-		uint32_t cs = gmalloc(48);   // CREATESTRUCTA
-		const uint32_t v[12] = {ARG(11), ARG(10), ARG(9), ARG(8), ARG(7), ARG(6), ARG(5), ARG(4), ARG(3), ARG(2), ARG(1), ARG(0)};
-		for (int i = 0; i < 12; i++) guest::store<uint32_t>(cs + 4 * i, v[i]);
-		callGuestRet(c, wndProc, {0x30001u, 0x81u, 0u, cs}, 16);   // WM_NCCREATE
-		uint32_t r = callGuestRet(c, wndProc, {0x30001u, 0x01u, 0u, cs}, 16);   // WM_CREATE
-		log("CreateWindowExA: WM_CREATE -> %d", (int)r);
-	}
-	SET(0x30001);
-}
-IMP_ID(U, "DestroyWindow", DestroyWindow, 4) { SET(1); }
-IMP_ID(U, "CloseWindow", CloseWindow, 4) { SET(1); }
-IMP_ID(U, "MoveWindow", MoveWindow, 24) { SET(1); }
-IMP_ID(U, "GetActiveWindow", GetActiveWindow, 0) { SET(0x30001); }
-IMP_ID(U, "SetActiveWindow", SetActiveWindow, 4) { SET(0x30001); }
-IMP_ID(U, "BringWindowToTop", BringWindowToTop, 4) { SET(1); }
-IMP_ID(U, "GetTopWindow", GetTopWindow, 4) { SET(0); }
-IMP_ID(U, "GetWindow", GetWindow, 8) { SET(0); }
-IMP_ID(U, "GetParent", GetParent, 4) { SET(0); }
-IMP_ID(U, "IsWindowVisible", IsWindowVisible, 4) { SET(1); }
-IMP_ID(U, "IsWindowEnabled", IsWindowEnabled, 4) { SET(1); }
-IMP_ID(U, "EnableWindow", EnableWindow, 8) { SET(0); }
-IMP_ID(U, "EnumChildWindows", EnumChildWindows, 12) { SET(1); }
-IMP_ID(U, "WindowFromPoint", WindowFromPoint, 8) { SET(0x30001); }
-IMP_ID(U, "ChildWindowFromPoint", ChildWindowFromPoint, 12) { SET(0x30001); }
-IMP_ID(U, "ChildWindowFromPointEx", ChildWindowFromPointEx, 16) { SET(0x30001); }
-IMP_ID(U, "GetClassNameA", GetClassNameA, 12) { SET(putStr(ARG(1), "Yuri's Revenge")); }
-IMP_ID(U, "GetWindowTextA", GetWindowTextA, 12) { if (ARG(2)) guest::store<uint8_t>(ARG(1), 0); SET(0); }
-IMP_ID(U, "SetWindowLongA", SetWindowLongA, 12) { SET(0); }
-IMP_ID(U, "CallWindowProcA", CallWindowProcA, 20) { SET(callGuestRet(c, ARG(0), {ARG(1), ARG(2), ARG(3), ARG(4)}, 16)); }
 IMP_ID(U, "GetMenu", GetMenu, 4) { SET(0); }
 IMP_ID(U, "GetWindowContextHelpId", GetWindowContextHelpId, 4) { SET(0); }
 IMP_ID(U, "WinHelpA", WinHelpA, 16) { SET(0); }
 IMP_ID(U, "AdjustWindowRectEx", AdjustWindowRectEx, 16) { SET(1); }
-IMP_ID(U, "GetUpdateRect", GetUpdateRect, 12) { SET(0); }
-IMP_ID(U, "InvalidateRect", InvalidateRect, 12) { SET(1); }
-IMP_ID(U, "ValidateRect", ValidateRect, 8) { SET(1); }
-IMP_ID(U, "RedrawWindow", RedrawWindow, 16) { SET(1); }
 IMP_ID(U, "LockWindowUpdate", LockWindowUpdate, 4) { SET(1); }
-IMP_ID(U, "BeginPaint", BeginPaint, 8) { if (ARG(1)) memset(guest::host(ARG(1)), 0, 64); SET(0x60001); }
-IMP_ID(U, "EndPaint", EndPaint, 8) { SET(1); }
 IMP_ID(U, "GetDC", GetDC, 4) { SET(0x60001); }
 IMP_ID(U, "ReleaseDC", ReleaseDC, 8) { SET(1); }
-IMP_ID(U, "SendMessageA", SendMessageA, 16)
-{
-	if (wndProc && ARG(0) == 0x30001) { SET(callGuestRet(c, wndProc, {ARG(0), ARG(1), ARG(2), ARG(3)}, 16)); return; }
-	SET(0);
-}
-IMP_ID(U, "PostMessageA", PostMessageA, 16) { FIRST(20, "PostMessageA(hwnd %x, msg %x, %x, %x) dropped", ARG(0), ARG(1), ARG(2), ARG(3)); SET(1); }
-IMP_ID(U, "GetCapture", GetCapture, 0) { SET(0); }
-IMP_ID(U, "SetCapture", SetCapture, 4) { SET(0); }
-IMP_ID(U, "ReleaseCapture", ReleaseCapture, 0) { SET(1); }
 IMP_ID(U, "GetCursorPos", GetCursorPos, 4)
 {
 	// the touch layer keeps the guest cursor in the window messages; the client area starts at the screen origin
@@ -387,19 +329,10 @@ IMP_ID(U, "IntersectRect", IntersectRect, 12)
 }
 IMP_ID(U, "RegisterHotKey", RegisterHotKey, 16) { SET(1); }
 IMP_ID(U, "TranslateAcceleratorA", TranslateAcceleratorA, 12) { SET(0); }
-IMP_ID(U, "IsDialogMessageA", IsDialogMessageA, 8) { SET(0); }
 IMP_ID(U, "CharToOemBuffA", CharToOemBuffA, 12) { if (ARG(0) != ARG(1)) memmove(guest::host(ARG(1)), guest::host(ARG(0)), ARG(2)); SET(1); }
 IMP_ID(U, "WaitForInputIdle", WaitForInputIdle, 8) { SET(0); }
 // dialogs (error boxes, the old launcher's options): not shown, logged
-IMP_ID(U, "DialogBoxParamA", DialogBoxParamA, 20) { log("DialogBoxParamA(template %x) ignored", ARG(1)); SET(1); }
-IMP_ID(U, "CreateDialogParamA", CreateDialogParamA, 20) { log("CreateDialogParamA(template %x) ignored", ARG(1)); SET(0); }
-IMP_ID(U, "CreateDialogIndirectParamA", CreateDialogIndirectParamA, 20) { log("CreateDialogIndirectParamA ignored"); SET(0); }
 IMP_ID(U, "MessageBoxIndirectA", MessageBoxIndirectA, 4) { log("MessageBoxIndirectA: %s", gstr(guest::load<uint32_t>(ARG(0) + 12)).c_str()); SET(1); }
-IMP_ID(U, "SetDlgItemTextA", SetDlgItemTextA, 12) { SET(1); }
-IMP_ID(U, "GetDlgCtrlID", GetDlgCtrlID, 4) { SET(0); }
-IMP_ID(U, "IsDlgButtonChecked", IsDlgButtonChecked, 8) { SET(0); }
-IMP_ID(U, "CheckDlgButton", CheckDlgButton, 12) { SET(1); }
-IMP_ID(U, "GetNextDlgTabItem", GetNextDlgTabItem, 12) { SET(0); }
 
 // ================= GDI32: device contexts are fake; DIB sections get real guest memory
 IMP_ID(G, "CreateDIBSection", CreateDIBSection, 24)

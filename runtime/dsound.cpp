@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
+#include <chrono>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -58,10 +60,9 @@ Obj* find(uint32_t a) { std::lock_guard<std::mutex> l(mu); auto it = objs.find(a
 
 float gainOf(int mb) { return mb <= -10000 ? 0.f : powf(10.f, mb / 2000.f); }
 
-#ifdef __ANDROID__
-aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* audio, int32_t frames)
+// mixes the playing buffers into out (stereo 16-bit) and advances their positions
+void mixFrames(int16_t* out, int32_t frames)
 {
-	int16_t* out = (int16_t*)audio;
 	static std::vector<float> acc;
 	acc.assign((size_t)frames * 2, 0.f);
 	{
@@ -102,8 +103,14 @@ aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* audio, int32_t
 		}
 	}
 	for (int i = 0; i < frames * 2; i++) out[i] = (int16_t)std::max(-32768.f, std::min(32767.f, acc[i] * 32767.f));
+}
+#ifdef __ANDROID__
+aaudio_data_callback_result_t audioCb(AAudioStream*, void*, void* audio, int32_t frames)
+{
+	mixFrames((int16_t*)audio, frames);
 	return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
+
 
 void startAudio()
 {
@@ -126,7 +133,23 @@ void startAudio()
 }
 
 #else
-void startAudio() {}
+// no audio device (PC runner): a thread consumes the buffers in real time so play positions advance
+void startAudio()
+{
+	static bool started = false;
+	if (started) return;
+	started = true;
+	std::thread([] {
+		std::vector<int16_t> buf((size_t)outRate / 100 * 2);
+		auto next = std::chrono::steady_clock::now();
+		for (;;)
+		{
+			next += std::chrono::milliseconds(10);
+			std::this_thread::sleep_until(next);
+			mixFrames(buf.data(), outRate / 100);
+		}
+	}).detach();
+}
 #endif
 
 

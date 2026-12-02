@@ -1,6 +1,7 @@
 // Input bridge: the Android layer pushes touch / key events here; the guest picks them up as Win32 window messages.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace input
@@ -35,4 +36,8 @@ void logOptions();   // once the options are read
 bool cursor(float& x, float& y, bool& pressed, float& size);
 // True when the keyboard button was tapped (consumed by the call).
 bool takeKeyboardToggle();
+// Window messages (user32_wm.cpp): post one, take the next (false: queue empty).
+void post(uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp);
+bool take(uint32_t& hwnd, uint32_t& msg, uint32_t& wp, uint32_t& lp, int& x, int& y, bool remove);
+bool takeIf(const std::function<bool(uint32_t& hwnd, uint32_t msg, uint32_t& lp)>& accept, uint32_t& hwnd, uint32_t& msg, uint32_t& wp, uint32_t& lp, bool remove);
 }

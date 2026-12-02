@@ -588,8 +588,31 @@ IMP_STD(K, GetTickCount, 0) { noteWait(c, "GetTickCount", 0); SET((uint32_t)(gam
 IMP_ID("WINMM.dll", "timeGetTime", timeGetTime, 0) { noteWait(c, "timeGetTime", 0); SET((uint32_t)(gameNs() / 1000000)); }
 IMP_ID("WINMM.dll", "timeBeginPeriod", timeBeginPeriod, 4) { static int n = 0; if (n++ < 4) log("timeBeginPeriod(%u)", ARG(0)); SET(0); }
 IMP_ID("WINMM.dll", "timeEndPeriod", timeEndPeriod, 4) { SET(0); }
-IMP_STD(K, QueryPerformanceFrequency, 1) { guest::store<uint64_t>(ARG(0), 1000000000ull); SET(1); }
-IMP_STD(K, QueryPerformanceCounter, 1) { noteWait(c, "QPC", 0); guest::store<uint64_t>(ARG(0), gameNs()); SET(1); }
+// the 3.58 MHz ACPI timer frequency of the game's time: its timing code keeps the counter in 32-bit arithmetic
+constexpr uint64_t kQpcHz = 3579545;
+IMP_STD(K, QueryPerformanceFrequency, 1) { guest::store<uint64_t>(ARG(0), kQpcHz); SET(1); }
+IMP_STD(K, QueryPerformanceCounter, 1)
+{
+	noteWait(c, "QPC", 0);
+	if (static const char* at = getenv("RA2_STACKAT"); at)
+	{
+		static bool done = false;
+		static uint64_t t0 = gameNs(); if (!done && (gameNs() - t0) / 1000000000ull >= (uint64_t)atoi(at))
+		{
+			done = true;
+			std::string st;
+			for (uint32_t i = 0; i < 2048 && c->r[ESP] + 4 * i < 0x71410000; i++)
+			{
+				uint32_t v = guest::load<uint32_t>(c->r[ESP] + 4 * i);
+				if (v >= imageBase + 0x1000 && v < imageBase + 0x3e0000) { char b[16]; snprintf(b, sizeof b, " %08x", v); st += b; }
+			}
+			log("QPC stack:%s", st.c_str());
+		}
+	}
+	unsigned __int128 t = (unsigned __int128)gameNs() * kQpcHz / 1000000000u;
+	guest::store<uint64_t>(ARG(0), (uint64_t)t);
+	SET(1);
+}
 IMP_STD(K, GetSystemTimeAsFileTime, 1) { guest::store<uint64_t>(ARG(0), winFileTime()); }
 IMP_STD(K, GetLocalTime, 1)
 {

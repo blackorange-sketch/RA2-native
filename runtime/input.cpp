@@ -7,6 +7,7 @@
 #include <chrono>
 #include <unistd.h>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -14,7 +15,6 @@
 #include "rt.h"
 
 using namespace rt;
-uint32_t wndProc = 0;   // the game's window procedure (RegisterClass)
 
 namespace
 {
@@ -961,46 +961,60 @@ int16_t keyState(uint32_t vk)
 }
 }
 
-IMP_ID("USER32.dll", "RegisterClassW", RegisterClassW, 4)
+namespace input
 {
-	uint32_t wc = ARG(0);
-	if (wc) { wndProc = guest::load<uint32_t>(wc + 4); log("RegisterClassW: wndproc %x", wndProc); }
-	SET(0xc001);
+// The message queue for the window manager (user32_wm.cpp): it routes, paints and dispatches.
+void post(uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp)
+{
+	std::lock_guard<std::mutex> g(mu);
+	q.push_back({hwnd, msg, wp, lp, 0, curX, curY});
 }
-IMP_ID("USER32.dll", "PeekMessageA", PeekMessageA, 20)
+// The first ready message that `accept` takes (it may rewrite hwnd / lParam: routing); removed when `remove`.
+bool takeIf(const std::function<bool(uint32_t& hwnd, uint32_t msg, uint32_t& lp)>& accept, uint32_t& hwnd, uint32_t& msg, uint32_t& wp, uint32_t& lp, bool remove)
+{
+	{
+		std::lock_guard<std::mutex> g(mu);
+		if (!started)
+		{
+			started = true;
+			q.push_front({kHwnd, WM_SETFOCUS, 0, 0, 0, 0, 0});
+			q.push_front({kHwnd, WM_ACTIVATE, 1, 0, 0, 0, 0});
+			q.push_front({kHwnd, WM_ACTIVATEAPP, 1, 0, 0, 0, 0});
+		}
+	}
+	std::unique_lock<std::mutex> g(mu);
+	int64_t now = nowMs();
+	for (auto it = q.begin(); it != q.end(); ++it)
+	{
+		if (it->readyAt > now) break;
+		uint32_t h = it->hwnd, l = it->lp;
+		g.unlock();
+		bool ok = accept(h, it->msg, l);
+		g.lock();
+		if (!ok) continue;
+		hwnd = h; msg = it->msg; wp = it->wp; lp = l;
+		if (remove)
+		{
+			switch (msg)
+			{
+			case WM_LBUTTONDOWN: lGot = true; break; case WM_LBUTTONUP: lGot = false; break;
+			case WM_RBUTTONDOWN: rGot = true; break; case WM_RBUTTONUP: rGot = false; break;
+			case WM_MBUTTONDOWN: mGot = true; break; case WM_MBUTTONUP: mGot = false; break;
+			}
+			q.erase(it);
+		}
+		return true;
+	}
+	return false;
+}
+bool take(uint32_t& hwnd, uint32_t& msg, uint32_t& wp, uint32_t& lp, int& x, int& y, bool remove)
 {
 	Msg m;
-	if (pollMsg(m))
-	{
-		if (ARG(0)) fillMsg(ARG(0), m);
-		if (!(ARG(4) & 1)) { std::lock_guard<std::mutex> g(mu); q.push_front(m); }   // PM_NOREMOVE
-		SET(1);
-	}
-	else SET(0);
+	if (!pollMsg(m)) return false;
+	hwnd = m.hwnd; msg = m.msg; wp = m.wp; lp = m.lp; x = m.x; y = m.y;
+	if (!remove) { std::lock_guard<std::mutex> g(mu); q.push_front(m); }
+	return true;
 }
-IMP_ID("USER32.dll", "GetMessageA", GetMessageA, 16)
-{
-	Msg m;
-	for (int i = 0; i < 10 && !pollMsg(m); i++) usleep(1000);
-	if (ARG(0)) { Msg n = m; if (m.hwnd == 0) n = Msg{0, 0, 0, 0, 0, 0, 0}; fillMsg(ARG(0), n); }
-	SET(1);
-}
-IMP_ID("USER32.dll", "DispatchMessageA", DispatchMessageA, 4)
-{
-	uint32_t p = ARG(0);
-	uint32_t msg = guest::load<uint32_t>(p + 4);
-	if (wndProc && guest::load<uint32_t>(p) && msg)
-	{
-		uint32_t r = callGuestRet(c, wndProc, {guest::load<uint32_t>(p), msg, guest::load<uint32_t>(p + 8), guest::load<uint32_t>(p + 12)}, 16);
-		SET(r);
-	}
-	else SET(0);
 }
 IMP_ID("USER32.dll", "GetKeyState", GetKeyState, 4) { SET((uint32_t)(int32_t)keyState(ARG(0))); }
 IMP_ID("USER32.dll", "GetAsyncKeyState", GetAsyncKeyState, 4) { SET((uint32_t)(int32_t)keyState(ARG(0))); }
-IMP_ID("USER32.dll", "GetClientRect", GetClientRect, 8)
-{
-	{ static int n = 0; if (n++ < 8) log("GetClientRect -> %dx%d", bw, bh); }
-	guest::store<int32_t>(ARG(1), 0); guest::store<int32_t>(ARG(1) + 4, 0); guest::store<int32_t>(ARG(1) + 8, bw); guest::store<int32_t>(ARG(1) + 12, bh);
-	SET(1);
-}

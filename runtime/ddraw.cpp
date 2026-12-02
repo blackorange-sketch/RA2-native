@@ -2,7 +2,9 @@
 // blits them to the primary surface; surfaces are plain RGB565 buffers in guest memory and the primary surface is
 // handed to the presenter (ddraw_present.cpp: OpenGL ES on Android, optional frame dumps on the PC runner).
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -340,7 +342,35 @@ void dispatch(CPU* c)
 			SET(DD_OK);
 			return;
 		}
-		if (is("Unlock")) { o->locked = false; if (isScreen(o)) present(o); SET(DD_OK); return; }
+		if (is("Unlock"))
+		{
+			o->locked = false;
+			if (isScreen(o)) present(o);
+			else if (static const char* d = getenv("RA2_DUMPSURF"); d)
+			{
+				// debugging: every 25th unlock of an off-screen surface is written as a picture
+				static std::map<uint32_t, int> n;
+				int k = n[o->addr]++;
+				if (k % 25 == 0)
+				{
+					std::string f = std::string(d) + "/surf_" + std::to_string(o->addr) + "_" + std::to_string(k) + ".ppm";
+					if (FILE* fp = fopen(f.c_str(), "wb"))
+					{
+						fprintf(fp, "P6\n%u %u\n255\n", o->w, o->h);
+						for (uint32_t y = 0; y < o->h; y++)
+							for (uint32_t x = 0; x < o->w; x++)
+							{
+								uint16_t p = guest::load<uint16_t>(o->bits + y * o->pitch + 2 * x);
+								uint8_t rgb[3] = {(uint8_t)((p >> 8) & 0xf8), (uint8_t)((p >> 3) & 0xfc), (uint8_t)(p << 3)};
+								fwrite(rgb, 1, 3, fp);
+							}
+						fclose(fp);
+					}
+				}
+			}
+			SET(DD_OK);
+			return;
+		}
 		if (is("GetSurfaceDesc")) { putDesc(ARG(1), o, false); SET(DD_OK); return; }
 		if (is("GetPixelFormat")) { putPixelFormat(ARG(1)); SET(DD_OK); return; }
 		if (is("GetCaps")) { guest::store<uint32_t>(ARG(1), o->caps); SET(DD_OK); return; }
