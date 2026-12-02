@@ -941,7 +941,7 @@ IMP_ID(U, "SetWindowLongA", SetWindowLongA, 12)
 	uint32_t old = 0, v = ARG(2);
 	switch (i)
 	{
-	case -4: old = w->proc; w->proc = v; break;          // GWL_WNDPROC (DWL_DLGPROC = 4 for dialogs below)
+	case -4: old = w->proc; w->proc = v; if (getenv("RA2_MSGLOG")) log("subclass %x (%s): %x -> %x", w->hwnd, w->cls.c_str(), old, v); break;          // GWL_WNDPROC (DWL_DLGPROC = 4 for dialogs below)
 	case -21: old = w->userdata; w->userdata = v; break; // GWL_USERDATA
 	case -16: old = w->style; w->style = v; break;       // GWL_STYLE
 	case -20: old = w->exstyle; w->exstyle = v; break;   // GWL_EXSTYLE
@@ -1016,7 +1016,7 @@ IMP_ID(U, "DispatchMessageA", DispatchMessageA, 4)
 }
 
 // ================= dialogs
-IMP_ID(U, "CreateDialogIndirectParamA", CreateDialogIndirectParamA, 20) { SET(createDialog(c, ARG(1), ARG(2), ARG(3), ARG(4))); }
+IMP_ID(U, "CreateDialogIndirectParamA", CreateDialogIndirectParamA, 20) { log("CreateDialogIndirectParamA(template %x, parent %x, proc %x, param %x)", ARG(1), ARG(2), ARG(3), ARG(4)); SET(createDialog(c, ARG(1), ARG(2), ARG(3), ARG(4))); }
 IMP_ID(U, "CreateDialogParamA", CreateDialogParamA, 20)
 {
 	uint32_t t = templateOf(ARG(1));
