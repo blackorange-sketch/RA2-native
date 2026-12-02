@@ -445,23 +445,51 @@ IMP_ID(WS, "#1111", EnumProtocolsA, 12)
 }
 
 // ================= binkw32: videos are not decoded yet; BinkOpen fails and the game skips the movie
-// Videos are skipped: BinkOpen fails (the game checks it). With BINKFILEHANDLE (0x800000) the first argument is a
-// file handle, not a name.
+// Videos are not decoded yet. BinkOpen returns a one-frame black movie of the file's size: the intro ends at once and
+// the looping menu animations show a still frame (the shell does not check BinkOpen there). With BINKFILEHANDLE
+// (0x800000) the first argument is a file handle positioned at the movie, not a name.
+// HBINK starts with Width, Height, Frames, FrameNum, LastFrameNum, FrameRate, FrameRateDiv.
+namespace rt { bool peekHandle(uint32_t h, void* buf, uint32_t n); }
 IMP_ID(BINK, "_BinkOpen@8", BinkOpen, 8)
 {
-	if (ARG(1) & 0x800000) FIRST(20, "BinkOpen(file handle %x): videos are not supported yet, skipped", ARG(0));
-	else FIRST(20, "BinkOpen(%s): videos are not supported yet, skipped", gstr(ARG(0)).c_str());
-	SET(0);
+	uint8_t hdr[36] = {};
+	bool ok = false;
+	std::string what;
+	if (ARG(1) & 0x800000) { ok = peekHandle(ARG(0), hdr, sizeof hdr); what = "file handle"; }
+	else
+	{
+		what = gstr(ARG(0));
+		if (FILE* f = fopen(hostPath(what).c_str(), "rb")) { ok = fread(hdr, 1, sizeof hdr, f) == sizeof hdr; fclose(f); }
+	}
+	uint32_t w = 0, h = 0, fps = 15, div = 1;
+	if (ok && hdr[0] == 'B' && hdr[1] == 'I' && hdr[2] == 'K')
+	{
+		memcpy(&w, hdr + 20, 4); memcpy(&h, hdr + 24, 4); memcpy(&fps, hdr + 28, 4); memcpy(&div, hdr + 32, 4);
+		if (!div) div = 1;
+	}
+	if (!w || !h || w > 4096 || h > 4096) { FIRST(20, "BinkOpen(%s): not a Bink file", what.c_str()); SET(0); return; }
+	FIRST(40, "BinkOpen(%s): %ux%u, videos are not decoded yet (one black frame)", what.c_str(), w, h);
+	uint32_t b = gmalloc(0x400);
+	memset(guest::host(b), 0, 0x400);
+	const uint32_t v[7] = {w, h, 1, 1, 1, fps, div};
+	for (int i = 0; i < 7; i++) guest::store<uint32_t>(b + 4 * i, v[i]);
+	SET(b);
 }
 IMP_ID(BINK, "_BinkGetError@0", BinkGetError, 0) { static uint32_t s = newStr("video playback is not supported"); SET(s); }
 IMP_ID(BINK, "_BinkSetSoundSystem@8", BinkSetSoundSystem, 8) { SET(1); }
 IMP_ID(BINK, "_BinkOpenDirectSound@4", BinkOpenDirectSound, 4) { SET(0); }
 IMP_ID(BINK, "_BinkSetVolume@8", BinkSetVolume, 8) {}
-IMP_ID(BINK, "_BinkClose@4", BinkClose, 4) {}
+IMP_ID(BINK, "_BinkClose@4", BinkClose, 4) { if (ARG(0)) gfree(ARG(0)); }
 IMP_ID(BINK, "_BinkDDSurfaceType@4", BinkDDSurfaceType, 4) { SET(0xffffffff); }
 IMP_ID(BINK, "_BinkGoto@12", BinkGoto, 12) {}
 IMP_ID(BINK, "_BinkPause@8", BinkPause, 8) { SET(0); }
-IMP_ID(BINK, "_BinkNextFrame@4", BinkNextFrame, 4) { if (ARG(0)) guest::store<uint32_t>(ARG(0) + 12, guest::load<uint32_t>(ARG(0) + 12) + 1); }
-IMP_ID(BINK, "_BinkCopyToBuffer@28", BinkCopyToBuffer, 28) { SET(0); }
+IMP_ID(BINK, "_BinkNextFrame@4", BinkNextFrame, 4) {}
+IMP_ID(BINK, "_BinkCopyToBuffer@28", BinkCopyToBuffer, 28)
+{
+	// (bink, dest, destPitch, destHeight, x, y, flags): a black frame (16-bit)
+	uint32_t b = ARG(0), w = guest::load<uint32_t>(b), h = guest::load<uint32_t>(b + 4), pitch = ARG(2);
+	if (ARG(1) && pitch) for (uint32_t y = 0; y < h && ARG(5) + y < ARG(3); y++) memset(guest::host(ARG(1) + (ARG(5) + y) * pitch + ARG(4) * 2), 0, std::min<uint32_t>(w * 2, pitch));
+	SET(0);
+}
 IMP_ID(BINK, "_BinkDoFrame@4", BinkDoFrame, 4) { SET(0); }
-IMP_ID(BINK, "_BinkWait@4", BinkWait, 4) { SET(0); }
+IMP_ID(BINK, "_BinkWait@4", BinkWait, 4) { SET(1); }   // nothing new to show: wait

@@ -524,7 +524,8 @@ uint32_t createDialog(CPU* c, uint32_t tmpl, uint32_t parent, uint32_t proc, uin
 		iid = ex ? r.u32() : r.u16();
 		uint16_t ord = 0;
 		std::string icls = r.szOrOrd(&ord);
-		if (ord) { static const char* atoms[] = {"button", "edit", "static", "listbox", "scrollbar", "combobox"}; icls = ord >= 0x80 && ord <= 0x85 ? atoms[ord - 0x80] : icls; }
+		// the names GetClassName returns on Windows (the game compares them case-sensitively)
+		if (ord) { static const char* atoms[] = {"Button", "Edit", "Static", "ListBox", "ScrollBar", "ComboBox"}; icls = ord >= 0x80 && ord <= 0x85 ? atoms[ord - 0x80] : icls; }
 		std::string ititle = r.szOrOrd();
 		uint16_t extra = r.u16();
 		r.p += extra;

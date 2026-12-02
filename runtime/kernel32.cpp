@@ -1246,3 +1246,14 @@ IMP_STD(K, CreateDirectoryA, 2)
 	SET(1);
 }
 IMP_STD(K, SetCurrentDirectoryA, 1) { log("SetCurrentDirectoryA(%s)", gstr(ARG(0)).c_str()); SET(1); }
+namespace rt
+{
+// Reads from an open file handle at its current position without moving it (Bink headers).
+bool peekHandle(uint32_t h, void* buf, uint32_t n)
+{
+	FileObj* f = fileOf(h);
+	if (!f || f->fd < 0) return false;
+	off_t pos = lseek(f->fd, 0, SEEK_CUR);
+	return pos >= 0 && pread(f->fd, buf, n, pos) == (ssize_t)n;
+}
+}
