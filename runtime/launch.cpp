@@ -174,23 +174,6 @@ int launch(const std::string& gameFile)
 {
 	log("game root listing: %s", config.gameRoot.c_str());
 	listDir(config.gameRoot, 2);
-#ifdef RA3_GAME_113
-	// The Steam build checks steam_appid.txt (written by the Steam launcher RA3.exe) against the app id Steam
-	// reports: without it, "Unable to verify game installation". It holds only the app id.
-	for (const std::string& dir : {config.gameRoot, config.gameRoot + "/Data"})
-	{
-		std::string f = dir + "/steam_appid.txt";
-		if (access(f.c_str(), F_OK) != 0)
-			if (FILE* o = fopen(f.c_str(), "w")) { fputs("17480", o); fclose(o); log("steam: wrote %s", f.c_str()); }
-	}
-	// its Workshop folder (Steam folder from the registry, misc.cpp): Workshop mods go there, none for now
-	{
-		std::string w = hostPath("C:\\Steam\\steamapps\\workshop\\content\\17480");
-		for (size_t i = 1; i <= w.size(); i++)
-			if (i == w.size() || w[i] == '/') mkdir(w.substr(0, i).c_str(), 0777);
-		log("steam: workshop folder %s", w.c_str());
-	}
-#endif
 	{
 		struct sigaction sa{};
 		sa.sa_sigaction = onFault;
@@ -225,22 +208,6 @@ int launch(const std::string& gameFile)
 
 	static CPU cpu;
 	spawnMainThread(&cpu);
-	{
-		// 60 fps experiment: raise the game's client frame-rate cap (30) before any game code runs, so the
-		// values the game derives from it at start-up are consistent. Logic keeps its own 15 Hz constant.
-		extern bool gFps60;
-		extern bool gFps60b;
-		gFps60 = access("/sdcard/ra3_fps60", F_OK) == 0 || rt::config.fps60;
-		gFps60b = !gFps60 && access("/sdcard/ra3_fps60b", F_OK) == 0;
-		if (gFps60b) log("fps60b: keeping the 30 fps cap, frame wait shortened to 60 fps");
-		if (gFps60 && guest::load<uint32_t>(gb::FpsCap) == 30 && guest::load<uint32_t>(gb::LogicHz) == 15)
-		{
-			// experiment: /sdcard/ra3_fps45 -> 45 (3 frames per logic frame instead of 4)
-			uint32_t cap = access("/sdcard/ra3_fps45", F_OK) == 0 ? 45 : 60;
-			guest::store<uint32_t>(gb::FpsCap, cap);
-			log("fps60: client frame-rate cap raised to %u (logic stays at 15 Hz)%s", cap, access("/sdcard/ra3_fpsnopin", F_OK) == 0 ? ", frames per logic frame not pinned" : "");
-		}
-	}
 	callGuest(&cpu, imageEntry, {});
 	log("entry returned, eax=%08x", cpu.r[EAX]);
 	return (int)cpu.r[EAX];

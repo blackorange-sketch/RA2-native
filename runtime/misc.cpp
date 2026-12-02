@@ -1,6 +1,8 @@
 // Smaller DLLs: ADVAPI32 (registry), SHLWAPI, SHELL32, OLE32, USER32/GDI32/IMM32 (headless bring-up stubs).
 // Windowing is a placeholder until the SDL layer exists: windows are fake handles.
 #include <cstring>
+#include <strings.h>
+#include <vector>
 #include <unistd.h>
 
 #include "rt.h"
@@ -16,18 +18,38 @@ using namespace rt;
 #define U "USER32.dll"
 #define IMM "IMM32.dll"
 
-// ---- registry: nothing exists, the game falls back to defaults - except the Steam client's key, which the Steam
-// build (ra3_1.13.game) reads for the Steam folder (its Workshop folder is under it): HKLM\SOFTWARE\Valve\Steam
+// ---- registry: the keys a Westwood install writes (the game reads its install path and serial from them);
+// every query is logged so missing values show up in the log
 namespace
 {
-constexpr uint32_t kSteamKey = 0x5eea0001;
-const char* kSteamDir = "C:\\Steam";
-bool steamKey(uint32_t root, std::string sub)
+struct RegKey { const char* path; std::vector<std::pair<const char*, const char*>> values; };
+const std::vector<RegKey>& regKeys()
 {
-	for (auto& ch : sub) ch = (char)tolower((unsigned char)ch == '/' ? '\\' : (unsigned char)ch);
-	while (!sub.empty() && sub.back() == '\\') sub.pop_back();
-	return root == 0x80000002 && (sub == "software\\valve\\steam" || sub == "software\\wow6432node\\valve\\steam");
+	static const std::vector<RegKey> k = {
+		{"software\\westwood\\yuri's revenge", {{"InstallPath", "C:\\Westwood\\RA2\\RA2MD.exe"}, {"Name", "Yuri's Revenge"}, {"Serial", "0000000000000000000000"},
+			{"SKU", "10496"}, {"Version", "65536"}, {"InstallLanguage", "english"}}},
+		{"software\\westwood\\red alert 2", {{"InstallPath", "C:\\Westwood\\RA2\\RA2.exe"}, {"Name", "Red Alert 2"}, {"Serial", "0000000000000000000000"},
+			{"SKU", "8448"}, {"Version", "65542"}, {"InstallLanguage", "english"}}},
+		{"software\\westwood\\westwood online", {}},
+	};
+	return k;
 }
+constexpr uint32_t kKeyBase = 0x5eea0001;
+std::string normKey(std::string sub)
+{
+	for (auto& ch : sub) ch = ch == '/' ? '\\' : (char)tolower((unsigned char)ch);
+	while (!sub.empty() && sub.back() == '\\') sub.pop_back();
+	if (sub.rfind("software\\wow6432node\\", 0) == 0) sub = "software\\" + sub.substr(21);
+	return sub;
+}
+int findKey(uint32_t root, const std::string& sub)
+{
+	if (root != 0x80000002 && root != 0x80000001) return -1;   // HKLM / HKCU
+	std::string n = normKey(sub);
+	for (size_t i = 0; i < regKeys().size(); i++) if (n == regKeys()[i].path) return (int)i;
+	return -1;
+}
+const RegKey* keyOf(uint32_t h) { return h >= kKeyBase && h < kKeyBase + regKeys().size() ? &regKeys()[h - kKeyBase] : nullptr; }
 // RegQueryValueEx(key, name, reserved, type*, data*, size*) for a string value (bytes with the terminator)
 void queryString(CPU* c, const void* v, uint32_t n)
 {
@@ -39,45 +61,57 @@ void queryString(CPU* c, const void* v, uint32_t n)
 	memcpy(guest::host(ARG(4)), v, n);
 	SET(0);
 }
-bool steamValue(const std::string& name)
+void queryDword(CPU* c, uint32_t v)
 {
-	std::string l = name;
-	for (auto& ch : l) ch = (char)tolower((unsigned char)ch);
-	return l == "installpath" || l == "steampath";
+	if (ARG(3)) guest::store<uint32_t>(ARG(3), 4);   // REG_DWORD
+	uint32_t cap = ARG(5) ? guest::load<uint32_t>(ARG(5)) : 0;
+	if (ARG(5)) guest::store<uint32_t>(ARG(5), 4);
+	if (!ARG(4)) { SET(0); return; }
+	if (cap < 4) { SET(234); return; }
+	guest::store<uint32_t>(ARG(4), v);
+	SET(0);
 }
-}
-IMP_ID(ADV, "RegOpenKeyExA", RegOpenKeyExA, 20)
+void openKey(CPU* c, const std::string& sub)
 {
-	if (ARG(1) && steamKey(ARG(0), gstr(ARG(1)))) { if (ARG(4)) guest::store<uint32_t>(ARG(4), kSteamKey); SET(0); return; }
+	int k = findKey(ARG(0), sub);
+	log("registry: open %08x\\%s -> %s", ARG(0), sub.c_str(), k >= 0 ? "ok" : "missing");
+	if (k < 0) { SET(2); return; }
+	if (ARG(4)) guest::store<uint32_t>(ARG(4), kKeyBase + k);
+	SET(0);
+}
+void queryValue(CPU* c, const std::string& name)
+{
+	const RegKey* k = keyOf(ARG(0));
+	if (k)
+		for (auto& [n, v] : k->values)
+			if (strcasecmp(n, name.c_str()) == 0)
+			{
+				log("registry: %s\\%s = %s", k->path, n, v);
+				bool num = *v && strspn(v, "0123456789") == strlen(v) && strcasecmp(n, "Serial") != 0;
+				if (num) queryDword(c, (uint32_t)strtoul(v, nullptr, 10));
+				else queryString(c, v, (uint32_t)strlen(v) + 1);
+				return;
+			}
+	log("registry: value %s of %s missing", name.c_str(), k ? k->path : "?");
 	SET(2);
 }
-IMP_ID(ADV, "RegOpenKeyExW", RegOpenKeyExW, 20)
-{
-	if (ARG(1) && steamKey(ARG(0), utf16to8(gwstr(ARG(1))))) { if (ARG(4)) guest::store<uint32_t>(ARG(4), kSteamKey); SET(0); return; }
-	SET(2);
 }
-IMP_ID(ADV, "RegQueryValueExA", RegQueryValueExA, 24)
+IMP_ID(ADV, "RegOpenKeyExA", RegOpenKeyExA, 20) { openKey(c, ARG(1) ? gstr(ARG(1)) : ""); }
+IMP_ID(ADV, "RegOpenKeyExW", RegOpenKeyExW, 20) { openKey(c, ARG(1) ? utf16to8(gwstr(ARG(1))) : ""); }
+IMP_ID(ADV, "RegQueryValueExA", RegQueryValueExA, 24) { queryValue(c, ARG(1) ? gstr(ARG(1)) : ""); }
+IMP_ID(ADV, "RegQueryValueExW", RegQueryValueExW, 24) { SET(2); }
+IMP_ID(ADV, "RegQueryInfoKeyA", RegQueryInfoKeyA, 48)
 {
-	if (ARG(0) == kSteamKey && ARG(1) && steamValue(gstr(ARG(1))))
-	{
-		log("registry: Steam %s -> %s", gstr(ARG(1)).c_str(), kSteamDir);
-		queryString(c, kSteamDir, (uint32_t)strlen(kSteamDir) + 1);
-		return;
-	}
-	SET(2);
+	const RegKey* k = keyOf(ARG(0));
+	for (int i = 1; i <= 11; i++) if (i != 2 && ARG(i)) guest::store<uint32_t>(ARG(i), 0);
+	if (k && ARG(7)) guest::store<uint32_t>(ARG(7), (uint32_t)k->values.size());   // values
+	if (k && ARG(9)) guest::store<uint32_t>(ARG(9), 260);                          // longest value data
+	if (k && ARG(8)) guest::store<uint32_t>(ARG(8), 32);                           // longest value name
+	SET(k ? 0 : 6);
 }
-IMP_ID(ADV, "RegQueryValueExW", RegQueryValueExW, 24)
-{
-	if (ARG(0) == kSteamKey && ARG(1) && steamValue(utf16to8(gwstr(ARG(1)))))
-	{
-		log("registry: Steam %s -> %s", utf16to8(gwstr(ARG(1))).c_str(), kSteamDir);
-		std::u16string w = utf8to16(kSteamDir);
-		w.push_back(0);
-		queryString(c, w.data(), (uint32_t)(2 * w.size()));
-		return;
-	}
-	SET(2);
-}
+IMP_ID(ADV, "RegEnumKeyExA", RegEnumKeyExA, 32) { SET(259); }   // ERROR_NO_MORE_ITEMS
+IMP_ID(ADV, "RegDeleteValueA", RegDeleteValueA, 8) { SET(0); }
+IMP_ID(ADV, "RegDeleteKeyA", RegDeleteKeyA, 8) { SET(0); }
 IMP_ID(ADV, "RegCreateKeyExA", RegCreateKeyExA, 36) { SET(5); }
 IMP_ID(ADV, "RegSetValueExA", RegSetValueExA, 24) { SET(0); }
 IMP_ID(ADV, "RegCloseKey", RegCloseKey, 4) { SET(0); }

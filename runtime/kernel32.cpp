@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -16,7 +17,6 @@
 #include "fastlock.h"
 #include "cursor.h"
 #include "rt.h"
-#include "steam.h"
 
 #define K "KERNEL32.dll"
 using namespace rt;
@@ -183,7 +183,6 @@ void threadMain(ThreadObj* t)
 	traceRegister(t->tid);
 	cpu.fsbase = tctx.teb;
 	cpu.r[ESP] = top - 16;
-	if (t->fn == gb::ThreadWrap1 || t->fn == gb::ThreadWrap2) log("thread %u starts: wrapper %08x real fn %08x arg %08x", t->tid, t->fn, guest::load<uint32_t>(t->arg + 0x10), guest::load<uint32_t>(t->arg + 0x14));
 	uint32_t r = callGuestRet(&cpu, t->fn, {t->arg}, 4);
 	std::lock_guard<std::mutex> l(waitMu);
 	t->exitCode = r;
@@ -309,52 +308,7 @@ IMP_STD(K, GetPriorityClass, 1) { SET(0x20); }
 IMP_STD(K, SetThreadIdealProcessor, 2) { SET(0); }
 IMP_STD(K, SetProcessAffinityMask, 2) { SET(1); }
 IMP_STD(K, GetProcessAffinityMask, 3) { guest::store<uint32_t>(ARG(1), 0xff); guest::store<uint32_t>(ARG(2), 0xff); SET(1); }
-// Temporary diagnostics for the frame limiter: who makes the main thread wait, and for how long.
-// 60 fps experiment (/sdcard/ra3_fps60): the game's frame limiter (0x6297e0..0x629877, GameEngine update) waits
-// until 1000 / (15 * k) ms have passed, k = render frames per logic frame (logic runs at 15 Hz). It only ever
-// lowers k when frames are slow and never raises it above the start value, so when the limiter is actually
-// waiting (spare time), step k up towards cap / 15.
-namespace rt { bool gFps60 = false, gFps60b = false; }
-using rt::gFps60b;
-using rt::gFps60;
-static std::atomic<uint64_t> gLimWait{0}, gLimWaitTotal{0}, gLimCpu{0};
-static uint32_t gLimObj = 0;   // the game object that owns the frame limiter
-namespace rt { uint64_t limiterCpuUs() { return gLimCpu.exchange(0); } uint64_t limiterWaitUs() { return gLimWait.exchange(0); } uint64_t limiterWaitTotalUs() { return gLimWaitTotal.load(); } }
-static void limiterHeadroom(CPU* c)
-{
-	if (guest::load<uint32_t>(c->r[ESP] + 12) != gb::LimiterRet) return;
-	{
-		// time spent in the limiter's wait loop: spans between consecutive calls belong to one wait
-		static uint64_t prev = 0, prevCpu = 0;
-		uint64_t t = (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-		timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
-		uint64_t cpu = (uint64_t)ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;
-		if (prev && t - prev < 3000) { gLimWait += t - prev; gLimWaitTotal += t - prev; gLimCpu += cpu - prevCpu; }
-		prev = t; prevCpu = cpu;
-	}
-	uint32_t obj = c->r[EDI];
-	if (obj > 0x400000 && obj < 0x30000000) gLimObj = obj;
-}
-// Called once per presented frame. In 60 fps mode the game expects cap / 15 render frames per logic frame
-// everywhere (interpolation, construction animation, terrain updates), but its limiter drops that number when a
-// frame is slow. Keep it at cap / 15: a slow frame then just runs the game a little slower instead.
-namespace rt
-{
-void fpsPinTick()
-{
-	if (!(gFps60 || gFps60b) || !gLimObj) return;
-	static const bool noPin = access("/sdcard/ra3_fpsnopin", F_OK) == 0;   // experiment: let the game lower it on slow frames
-	if (noPin) return;
-	// variant B keeps the game's 30 fps cap (everything it derives stays as on PC) and only shortens the wait
-	uint32_t want = gFps60b ? 4 : guest::load<uint32_t>(gb::FpsCap) / std::max(1u, guest::load<uint32_t>(gb::LogicHz));
-
-	uint32_t k = guest::load<uint32_t>(gLimObj + 0x17c);
-	if (k == want || k == 0 || k > 16) return;
-	static int n = 0;
-	if (n++ < 20 && !gFps60b) log("fps60: game lowered render frames per logic frame to %u, restored %u", k, want);
-	guest::store<uint32_t>(gLimObj + 0x17c, want);
-}
-}
+namespace rt { bool gFps60 = false, gFps60b = false; uint64_t limiterCpuUs() { return 0; } uint64_t limiterWaitUs() { return 0; } uint64_t limiterWaitTotalUs() { return 0; } void fpsPinTick() {} }
 static void noteWait(CPU* c, const char* what, uint32_t ms)
 {
 	if (thisThread().tid != 4096 || !verbose()) return;
@@ -381,11 +335,8 @@ IMP_STD(K, SleepEx, 2)
 {
 	uint32_t ms = ARG(0);
 	noteWait(c, "SleepEx", ms);
-	limiterHeadroom(c);
-	// the frame limiter spins on SleepEx(0) + timeGetTime until the frame time is reached: 1 ms naps there save power
-	bool limiter = guest::load<uint32_t>(c->r[ESP] + 12) == gb::LimiterRet;
 	if (ms) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-	else std::this_thread::sleep_for(std::chrono::microseconds(limiter ? 1000 : 100));
+	else std::this_thread::sleep_for(std::chrono::microseconds(100));
 	SET(0);
 }
 
@@ -673,8 +624,8 @@ IMP_STD(K, GetSystemInfo, 1)
 	guest::store<uint32_t>(p + 28, 0x10000);
 }
 IMP_STD(K, GetModuleHandleA, 1) { SET(ARG(0) ? 0x7ff00000 : imageBase); }
-IMP_STD(K, GetModuleFileNameA, 3) { std::string s = std::string("C:\\RA3\\Data\\") + gb::kExe; uint32_t n = std::min<uint32_t>(s.size(), ARG(2) - 1); guest::store<uint8_t>(ARG(1) + n, 0); memcpy(guest::host(ARG(1)), s.data(), n); SET(n); }
-IMP_STD(K, GetModuleFileNameW, 3) { auto s = utf8to16(std::string("C:\\RA3\\Data\\") + gb::kExe); uint32_t n = std::min<uint32_t>(s.size(), ARG(2) - 1); guest::store<char16_t>(ARG(1) + 2 * n, 0); memcpy(guest::host(ARG(1)), s.data(), 2 * n); SET(n); }
+IMP_STD(K, GetModuleFileNameA, 3) { std::string s = std::string("C:\\Westwood\\RA2\\") + gb::kExe; uint32_t n = std::min<uint32_t>(s.size(), ARG(2) - 1); guest::store<uint8_t>(ARG(1) + n, 0); memcpy(guest::host(ARG(1)), s.data(), n); SET(n); }
+IMP_STD(K, GetModuleFileNameW, 3) { auto s = utf8to16(std::string("C:\\Westwood\\RA2\\") + gb::kExe); uint32_t n = std::min<uint32_t>(s.size(), ARG(2) - 1); guest::store<char16_t>(ARG(1) + 2 * n, 0); memcpy(guest::host(ARG(1)), s.data(), 2 * n); SET(n); }
 IMP_STD(K, GetCommandLineA, 0) { static uint32_t a = newStr(rt::commandLine()); SET(a); }
 IMP_STD(K, GetCommandLineW, 0) { static uint32_t a = [] { auto s = utf8to16(rt::commandLine()); uint32_t p = gmalloc(2 * s.size() + 2); putWStr(p, s); return p; }(); SET(a); }
 IMP_STD(K, GetStartupInfoA, 1) { memset(guest::host(ARG(0)), 0, 68); guest::store<uint32_t>(ARG(0), 68); }
@@ -682,32 +633,28 @@ IMP_STD(K, GetEnvironmentVariableA, 3) { SET(0); setLastError(203); }
 IMP_STD(K, SetEnvironmentVariableA, 2) { SET(1); }
 IMP_STD(K, GetComputerNameA, 2) { putStr(ARG(0), "ANDROID"); guest::store<uint32_t>(ARG(1), 7); SET(1); }
 IMP_ID("ADVAPI32.dll", "GetUserNameA", GetUserNameA, 8) { putStr(ARG(0), "player"); guest::store<uint32_t>(ARG(1), 7); SET(1); }
-// steam_api.dll (Steam build, delay-loaded): the stand-in of steam.cpp
 IMP_STD(K, LoadLibraryA, 1)
 {
 	std::string n = gstr(ARG(0));
 	log("LoadLibraryA(%s)", n.c_str());
-	if (uint32_t m = steam::loadLibrary(n)) { SET(m); return; }
 	SET(0); setLastError(126);
 }
 IMP_STD(K, FreeLibrary, 1) { SET(1); }
 IMP_STD(K, GetProcAddress, 2)
 {
-	if (ARG(1) >= 0x10000)
-		if (uint32_t f = steam::procAddress(ARG(0), gstr(ARG(1)))) { SET(f); return; }
 	SET(0); setLastError(127);
 }
 IMP_STD(K, GetLogicalDrives, 0) { SET(1 << 2); }
 IMP_STD(K, GetWindowsDirectoryW, 2) { SET(putWStr(ARG(0), u"C:\\Windows")); }
 IMP_STD(K, GetTempPathA, 2) { SET(putStr(ARG(1), "C:\\Temp\\")); }
 IMP_STD(K, GetTempFileNameA, 4) { static int n; SET(putStr(ARG(3), gstr(ARG(0)) + "\\tmp" + std::to_string(++n) + ".tmp")); }
-IMP_STD(K, GetCurrentDirectoryA, 2) { SET(putStr(ARG(1), "C:\\RA3")); }
+IMP_STD(K, GetCurrentDirectoryA, 2) { SET(putStr(ARG(1), "C:\\Westwood\\RA2")); }
 IMP_STD(K, SetCurrentDirectoryW, 1) { SET(1); }
 IMP_STD(K, GetLocaleInfoA, 4) { SET(putStr(ARG(2), "1") + 1); }
 IMP_STD(K, GetLocaleInfoW, 4) { SET(putWStr(ARG(2), u"1") + 1); }
-IMP_STD(K, GetACP, 0) { SET(1251); }
-IMP_STD(K, GetOEMCP, 0) { SET(866); }
-IMP_STD(K, GetUserDefaultLCID, 0) { SET(0x419); }
+IMP_STD(K, GetACP, 0) { SET(1252); }
+IMP_STD(K, GetOEMCP, 0) { SET(437); }
+IMP_STD(K, GetUserDefaultLCID, 0) { SET(0x409); }
 IMP_STD(K, GetSystemDefaultLCID, 0) { SET(0x419); }
 IMP_STD(K, GetStdHandle, 1) { SET(0x10 + (0xfffffff6u - ARG(0))); }
 IMP_STD(K, FreeConsole, 0) { SET(1); }
@@ -1154,3 +1101,95 @@ int waitHandles(const uint32_t* hs, int n, bool all, uint32_t ms)
 	return hit;
 }
 }
+
+// ================= RA2 additions that need the thread internals above
+namespace rt
+{
+// Runs fn on a new host thread that has a guest thread context (stack, TEB), like CreateThread.
+void spawnGuestThread(std::function<void(CPU*)> fn, const char* name)
+{
+	uint32_t tid = nextTid++;
+	spawnHostThread([fn, tid, name] {
+		CPU cpu;
+		uint32_t low, top = newGuestStack(low);
+		tctx.cpu = &cpu;
+		tctx.tid = tid;
+		pthread_setname_np(pthread_self(), name);
+		tctx.stackTop = top;
+		tctx.teb = makeTeb(low, top, tid);
+		traceRegister(tid);
+		cpu.fsbase = tctx.teb;
+		cpu.r[ESP] = top - 16;
+		fn(&cpu);
+	});
+}
+}
+// ---- multimedia timers (WINMM timeSetEvent): the game's timer runs from one; each timer gets a guest thread
+namespace
+{
+struct MmTimer { std::atomic<bool> live{true}; };
+std::mutex gMmMu;
+std::map<uint32_t, std::shared_ptr<MmTimer>> gMmTimers;
+uint32_t gMmNext = 1;
+}
+IMP_ID("WINMM.dll", "timeSetEvent", timeSetEvent, 20)
+{
+	uint32_t delay = std::max<uint32_t>(1, ARG(0)), proc = ARG(2), user = ARG(3), flags = ARG(4);
+	auto tm = std::make_shared<MmTimer>();
+	uint32_t id;
+	{ std::lock_guard<std::mutex> l(gMmMu); id = gMmNext++; gMmTimers[id] = tm; }
+	log("timeSetEvent(%u ms, proc %08x, user %08x, flags %x) -> %u", delay, proc, user, flags, id);
+	spawnGuestThread([=](CPU* cpu) {
+		auto next = std::chrono::steady_clock::now();
+		do
+		{
+			next += std::chrono::milliseconds(delay);
+			std::this_thread::sleep_until(next);
+			if (!tm->live) break;
+			if (flags & 0x10) eventSet(proc);                    // TIME_CALLBACK_EVENT_SET
+			else if (flags & 0x20) { if (auto* w = asWaitable(proc)) { std::lock_guard<std::mutex> l(waitMu); w->signaled = true; wakeWaiters(w); } }   // TIME_CALLBACK_EVENT_PULSE (approximation)
+			else callGuest(cpu, proc, {id, 0u, user, 0u, 0u}, 20);
+		} while ((flags & 1) && tm->live);                       // TIME_PERIODIC
+	}, "mmtimer");
+	SET(id);
+}
+IMP_ID("WINMM.dll", "timeKillEvent", timeKillEvent, 4)
+{
+	std::lock_guard<std::mutex> l(gMmMu);
+	auto it = gMmTimers.find(ARG(0));
+	if (it == gMmTimers.end()) { SET(97); return; }   // MMSYSERR_INVALPARAM
+	it->second->live = false;
+	gMmTimers.erase(it);
+	SET(0);
+}
+IMP_STD(K, WaitForMultipleObjects, 4)
+{
+	uint32_t n = std::min<uint32_t>(ARG(0), 64);
+	std::vector<uint32_t> hs(n);
+	for (uint32_t i = 0; i < n; i++) hs[i] = guest::load<uint32_t>(ARG(1) + 4 * i);
+	SET((uint32_t)waitHandles(hs.data(), (int)n, ARG(2) != 0, ARG(3)));
+}
+IMP_STD(K, OpenMutexA, 3) { SET(0); setLastError(2); }
+IMP_STD(K, GetFileTime, 4)
+{
+	auto* f = fileOf(ARG(0));
+	struct stat st;
+	if (!f || fstat(f->fd, &st) != 0) { SET(0); return; }
+	if (ARG(1)) guest::store<uint64_t>(ARG(1), toFileTime(st.st_ctime));
+	if (ARG(2)) guest::store<uint64_t>(ARG(2), toFileTime(st.st_atime));
+	if (ARG(3)) guest::store<uint64_t>(ARG(3), toFileTime(st.st_mtime));
+	SET(1);
+}
+IMP_STD(K, GetSystemTime, 1)
+{
+	time_t t = time(nullptr); struct tm tm; gmtime_r(&t, &tm);
+	uint16_t v[8] = {(uint16_t)(tm.tm_year + 1900), (uint16_t)(tm.tm_mon + 1), (uint16_t)tm.tm_wday, (uint16_t)tm.tm_mday, (uint16_t)tm.tm_hour, (uint16_t)tm.tm_min, (uint16_t)tm.tm_sec, 0};
+	for (int i = 0; i < 8; i++) guest::store<uint16_t>(ARG(0) + 2 * i, v[i]);
+}
+IMP_STD(K, CreateDirectoryA, 2)
+{
+	std::string hp = hostPath(gstr(ARG(0)));
+	for (size_t i = 1; i <= hp.size(); i++) if (i == hp.size() || hp[i] == '/') mkdir(hp.substr(0, i).c_str(), 0777);
+	SET(1);
+}
+IMP_STD(K, SetCurrentDirectoryA, 1) { log("SetCurrentDirectoryA(%s)", gstr(ARG(0)).c_str()); SET(1); }

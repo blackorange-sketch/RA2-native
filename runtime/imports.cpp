@@ -40,6 +40,8 @@ uint32_t bind(const std::string& dll, const std::string& name)
 	}
 	uint32_t stub = StubBase + static_cast<uint32_t>(entries().size()) * StubStride;
 	auto it = registry().find(key(dll, name));
+	// WSOCK32 (Winsock 1.1) exports the same functions under the same ordinals as WS2_32 (ws2.cpp)
+	if (it == registry().end() && key(dll, "") == "wsock32.dll!") it = registry().find(key("WS2_32.dll", name));
 	entries().push_back({dll, name, stub, it == registry().end() ? nullptr : it->second.fn, it == registry().end() ? 0 : it->second.pop});
 	published = entries().size();
 	return stub;

@@ -124,6 +124,8 @@ void traceProfile(int ms);
 void callStats();
 // Starts a detached host thread with a large stack (bionic's default of 1 MiB is too small for lifted code).
 void spawnHostThread(std::function<void()> fn, size_t stackBytes = 64u << 20);
+// Starts a host thread with a guest thread context (stack, TEB) and runs fn on it (timers, callbacks).
+void spawnGuestThread(std::function<void(CPU*)> fn, const char* name);
 
 // ---- formatting (fmt.cpp)
 struct ArgReader

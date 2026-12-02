@@ -14,6 +14,7 @@
 #include "rt.h"
 
 using namespace rt;
+uint32_t wndProc = 0;   // the game's window procedure (RegisterClass)
 
 namespace
 {
@@ -32,7 +33,6 @@ bool lDown = false, rDown = false, mDown = false;
 bool lGot = false, rGot = false, mGot = false;   // button state as of the messages the game has already received
 bool started = false;
 bool kbToggle = false;
-uint32_t wndProc = 0;
 
 int scrW = 1280, scrH = 720;
 bool swallow = false;
