@@ -478,6 +478,13 @@ IMP_ID(CC, "ImageList_DragMove", ImageList_DragMove, 8) { SET(0); }
 IMP_ID(CC, "ImageList_DragShowNolock", ImageList_DragShowNolock, 4) { SET(0); }
 IMP_ID(CC, "ImageList_Destroy", ImageList_Destroy, 4) { SET(1); }
 IMP_ID(CC, "#17", InitCommonControls, 0) {}
+IMP_ID(CC, "DllGetVersion", ComctlDllGetVersion, 4)
+{
+	// DLLVERSIONINFO {cbSize, major, minor, build, platform}: version 5.81
+	guest::store<uint32_t>(ARG(0) + 4, 5); guest::store<uint32_t>(ARG(0) + 8, 81);
+	guest::store<uint32_t>(ARG(0) + 12, 4704); guest::store<uint32_t>(ARG(0) + 16, 2);
+	SET(0);
+}
 IMP_ID(VER, "GetFileVersionInfoSizeA", GetFileVersionInfoSizeA, 8) { log("GetFileVersionInfoSizeA(%s)", gstr(ARG(0)).c_str()); if (ARG(1)) guest::store<uint32_t>(ARG(1), 0); SET(0); }
 IMP_ID(VER, "GetFileVersionInfoA", GetFileVersionInfoA, 16) { SET(0); }
 IMP_ID(VER, "VerQueryValueA", VerQueryValueA, 16) { SET(0); }

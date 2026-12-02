@@ -151,7 +151,13 @@ IMP_ID(SHE, "ShellExecuteW", ShellExecuteW, 24) { SET(33); }
 IMP_ID(OLE, "CoInitialize", CoInitialize, 4) { SET(0); }
 IMP_ID(OLE, "CoUninitialize", CoUninitialize, 0) {}
 IMP_ID(OLE, "CoTaskMemFree", CoTaskMemFree, 4) { gfree(ARG(0)); }
-IMP_ID(OLE, "CoCreateInstance", CoCreateInstance, 20) { if (ARG(4)) guest::store<uint32_t>(ARG(4), 0); SET(0x80040154); }
+namespace rt { bool createBlowfish(uint32_t clsid, uint32_t iid, uint32_t out); }
+IMP_ID(OLE, "CoCreateInstance", CoCreateInstance, 20)
+{
+	if (ARG(4) && createBlowfish(ARG(0), ARG(3), ARG(4))) { SET(0); return; }   // blowfish_com.cpp
+	if (ARG(4)) guest::store<uint32_t>(ARG(4), 0);
+	SET(0x80040154);   // REGDB_E_CLASSNOTREG
+}
 IMP_ID(OLE, "OleRun", OleRun, 4) { SET(0); }
 
 // ---- imm32: no IME
@@ -189,20 +195,34 @@ IMP_ID(U, "DefWindowProcA", DefWindowProcA, 16) { SET(0); }
 IMP_ID(U, "DefWindowProcW", DefWindowProcW, 16) { SET(0); }
 IMP_ID(U, "ClientToScreen", ClientToScreen, 8) { SET(1); }
 IMP_ID(U, "AdjustWindowRect", AdjustWindowRect, 12) { SET(1); }
-IMP_ID(U, "GetSystemMetrics", GetSystemMetrics, 4) { uint32_t i = ARG(0); int w, h; input::backSize(w, h); SET(i == 0 ? w : i == 1 ? h : i == 80 ? 1 : 0); }   // the "desktop" is always as big as the game surface
+IMP_ID(U, "GetSystemMetrics", GetSystemMetrics, 4) { uint32_t i = ARG(0); int w, h; input::backSize(w, h); if (!w) { w = 800; h = 600; }
+	// the "desktop" is always as big as the game surface; a mouse with two buttons is present
+	SET(i == 0 || i == 16 || i == 78 ? w : i == 1 || i == 17 || i == 79 ? h : i == 80 ? 1 : i == 19 ? 1 : i == 43 ? 2 : 0); }
 IMP_ID(U, "SetCursor", SetCursor, 4) { SET(cursor::set(ARG(0))); }
 IMP_ID(U, "LoadIconA", LoadIconA, 8) { SET(0x40001); }
 IMP_ID(U, "LoadCursorFromFileA", LoadCursorFromFileA, 4) { SET(cursor::load(gstr(ARG(0)))); }
 IMP_ID(U, "ClipCursor", ClipCursor, 4) { SET(1); }
 IMP_ID(U, "SetTimer", SetTimer, 16) { SET(1); }
 IMP_ID(U, "KillTimer", KillTimer, 8) { SET(1); }
-IMP_ID(U, "GetKeyboardLayout", GetKeyboardLayout, 4) { SET(0x04190419); }
+IMP_ID(U, "GetKeyboardLayout", GetKeyboardLayout, 4) { SET(0x04090409); }
 IMP_ID(U, "GetKeyNameTextW", GetKeyNameTextW, 12) { SET(0); }
 IMP_ID(U, "GetDoubleClickTime", GetDoubleClickTime, 0) { SET(500); }
 IMP_ID(U, "OpenClipboard", OpenClipboard, 4) { SET(0); }
 IMP_ID(U, "CloseClipboard", CloseClipboard, 0) { SET(1); }
 IMP_ID(U, "GetClipboardData", GetClipboardData, 4) { SET(0); }
-IMP_ID(U, "MessageBoxA", MessageBoxA, 16) { log("MessageBoxA: %s | %s", gstr(ARG(2)).c_str(), gstr(ARG(1)).c_str()); SET(1); }
+IMP_ID(U, "MessageBoxA", MessageBoxA, 16)
+{
+	log("MessageBoxA: %s | %s", gstr(ARG(2)).c_str(), gstr(ARG(1)).c_str());
+	// probable return addresses on the guest stack: where the message came from
+	std::string st;
+	for (uint32_t i = 0; i < 4096 && c->r[ESP] + 4 * i < 0x71410000; i++)
+	{
+		uint32_t v = guest::load<uint32_t>(c->r[ESP] + 4 * i);
+		if (v >= imageBase + 0x1000 && v < imageBase + 0x3e0000) { char b[16]; snprintf(b, sizeof b, " %08x", v); st += b; }
+	}
+	log("MessageBoxA stack:%s", st.c_str());
+	SET(1);
+}
 IMP_ID(U, "MessageBoxW", MessageBoxW, 16) { log("MessageBoxW: %s | %s", utf16to8(gwstr(ARG(2))).c_str(), utf16to8(gwstr(ARG(1))).c_str()); SET(1); }
 IMP_ID("GDI32.dll", "GetStockObject", GetStockObject, 4) { SET(0x50001); }
 IMP_ID("NETAPI32.dll", "Netbios", Netbios, 4) { SET(0x0b); }

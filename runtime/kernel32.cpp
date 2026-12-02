@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <map>
+#include <strings.h>
 #include <memory>
 #include <mutex>
 #include <sys/stat.h>
@@ -633,15 +634,44 @@ IMP_STD(K, GetEnvironmentVariableA, 3) { SET(0); setLastError(203); }
 IMP_STD(K, SetEnvironmentVariableA, 2) { SET(1); }
 IMP_STD(K, GetComputerNameA, 2) { putStr(ARG(0), "ANDROID"); guest::store<uint32_t>(ARG(1), 7); SET(1); }
 IMP_ID("ADVAPI32.dll", "GetUserNameA", GetUserNameA, 8) { putStr(ARG(0), "player"); guest::store<uint32_t>(ARG(1), 7); SET(1); }
+// System DLLs loaded at run time get a pseudo module handle; GetProcAddress hands out the same stubs as imports.
+namespace
+{
+const char* const kSysDlls[] = {"kernel32.dll", "user32.dll", "gdi32.dll", "advapi32.dll", "comctl32.dll", "ole32.dll", "oleaut32.dll",
+	"shell32.dll", "version.dll", "winmm.dll", "wsock32.dll", "ws2_32.dll", "ddraw.dll", "dsound.dll", "imm32.dll"};
+constexpr uint32_t kModBase = 0x7e000000;
+}
 IMP_STD(K, LoadLibraryA, 1)
 {
 	std::string n = gstr(ARG(0));
-	log("LoadLibraryA(%s)", n.c_str());
+	std::string ln = n;
+	for (auto& ch : ln) ch = (char)tolower((unsigned char)ch);
+	if (size_t s = ln.find_last_of("\\/"); s != std::string::npos) ln = ln.substr(s + 1);
+	if (ln.find('.') == std::string::npos) ln += ".dll";
+	for (uint32_t i = 0; i < sizeof kSysDlls / sizeof *kSysDlls; i++)
+		if (ln == kSysDlls[i]) { log("LoadLibraryA(%s) -> system module", n.c_str()); SET(kModBase + 0x10000 * i); return; }
+	log("LoadLibraryA(%s): not available", n.c_str());
 	SET(0); setLastError(126);
 }
 IMP_STD(K, FreeLibrary, 1) { SET(1); }
 IMP_STD(K, GetProcAddress, 2)
 {
+	uint32_t m = ARG(0), i = (m - kModBase) / 0x10000;
+	if (m >= kModBase && (m - kModBase) % 0x10000 == 0 && i < sizeof kSysDlls / sizeof *kSysDlls)
+	{
+		std::string name = ARG(1) < 0x10000 ? "#" + std::to_string(ARG(1)) : gstr(ARG(1));
+		// only implemented functions: a missing one must fail so the game can fall back
+		for (auto& e : imports::all())
+			if (e.fn && strcasecmp(e.dll.c_str(), kSysDlls[i]) == 0 && e.name == name)
+			{
+				log("GetProcAddress(%s, %s) -> %08x", kSysDlls[i], name.c_str(), e.stub);
+				SET(e.stub);
+				return;
+			}
+		uint32_t stub = imports::bind(kSysDlls[i], name);
+		if (auto* e = imports::lookup(stub); e && e->fn) { log("GetProcAddress(%s, %s) -> %08x", kSysDlls[i], name.c_str(), stub); SET(stub); return; }
+		log("GetProcAddress(%s, %s): not implemented", kSysDlls[i], name.c_str());
+	}
 	SET(0); setLastError(127);
 }
 IMP_STD(K, GetLogicalDrives, 0) { SET(1 << 2); }
