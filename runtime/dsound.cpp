@@ -60,6 +60,11 @@ Obj* find(uint32_t a) { std::lock_guard<std::mutex> l(mu); auto it = objs.find(a
 
 float gainOf(int mb) { return mb <= -10000 ? 0.f : powf(10.f, mb / 2000.f); }
 
+// host-fed streams (Bink movie audio): interleaved stereo float queues at their own rate
+struct HostStream { int rate = 22050; float gain = 1.f; bool paused = false; std::vector<float> q; size_t head = 0; double frac = 0; };
+std::map<int, HostStream> hostStreams;
+int nextStreamId = 1;
+
 // mixes the playing buffers into out (stereo 16-bit) and advances their positions
 void mixFrames(int16_t* out, int32_t frames)
 {
@@ -100,6 +105,25 @@ void mixFrames(int16_t* out, int32_t frames)
 				b->pos += step;
 			}
 			bi++;
+		}
+	}
+	{
+		std::lock_guard<std::mutex> l(mixMu);
+		for (auto& [id, st] : hostStreams)
+		{
+			if (st.paused) continue;
+			double step = (double)st.rate / outRate;
+			for (int i = 0; i < frames; i++)
+			{
+				size_t f = st.head + (size_t)st.frac;
+				if (2 * f + 1 >= st.q.size()) break;
+				acc[2 * i] += st.q[2 * f] * st.gain;
+				acc[2 * i + 1] += st.q[2 * f + 1] * st.gain;
+				st.frac += step;
+			}
+			st.head += (size_t)st.frac;
+			st.frac -= (size_t)st.frac;
+			if (st.head > 65536) { st.q.erase(st.q.begin(), st.q.begin() + std::min(st.q.size(), 2 * st.head)); st.head = 0; }
 		}
 	}
 	for (int i = 0; i < frames * 2; i++) out[i] = (int16_t)std::max(-32768.f, std::min(32767.f, acc[i] * 32767.f));
@@ -390,3 +414,34 @@ namespace rt { void audioPause(bool p) { if (AAudioStream* stream = streamRef())
 #else
 namespace rt { void audioPause(bool) {} }
 #endif
+
+namespace dsnd
+{
+int streamOpen(int rate)
+{
+	startAudio();
+	std::lock_guard<std::mutex> l(mixMu);
+	int id = nextStreamId++;
+	hostStreams[id].rate = rate > 0 ? rate : 22050;
+	return id;
+}
+void streamPush(int id, const float* stereo, int frames)
+{
+	std::lock_guard<std::mutex> l(mixMu);
+	auto it = hostStreams.find(id);
+	if (it != hostStreams.end()) it->second.q.insert(it->second.q.end(), stereo, stereo + 2 * frames);
+}
+void streamReset(int id)
+{
+	std::lock_guard<std::mutex> l(mixMu);
+	auto it = hostStreams.find(id);
+	if (it != hostStreams.end()) { it->second.q.clear(); it->second.head = 0; it->second.frac = 0; }
+}
+void streamSet(int id, float gain, bool paused)
+{
+	std::lock_guard<std::mutex> l(mixMu);
+	auto it = hostStreams.find(id);
+	if (it != hostStreams.end()) { it->second.gain = gain; it->second.paused = paused; }
+}
+void streamClose(int id) { std::lock_guard<std::mutex> l(mixMu); hostStreams.erase(id); }
+}

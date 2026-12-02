@@ -691,15 +691,16 @@ uint32_t dispatch(CPU* c, uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp)
 	return send(c, hwnd, msg, wp, lp);
 }
 
-// test clicks for the PC runner: RA2_CLICKS="ms:x,y;ms:x,y" (ms after start)
-struct TestClick { int64_t at; int x, y; bool done; };
+// test input for the PC runner: RA2_CLICKS="ms:x,y;ms:kVK" (ms after start; kVK = a key press, e.g. k27 = Esc)
+struct TestClick { int64_t at; int x, y; bool done; int vk = 0; };
 std::vector<TestClick> testClicks = [] {
 	std::vector<TestClick> v;
 	if (const char* e = getenv("RA2_CLICKS"))
 		for (const char* p = e; *p;)
 		{
 			TestClick t{strtoll(p, (char**)&p, 10), 0, 0, false};
-			if (*p == ':') t.x = (int)strtol(p + 1, (char**)&p, 10);
+			if (*p == ':' && p[1] == 'k') t.vk = (int)strtol(p + 2, (char**)&p, 10);
+			else if (*p == ':') t.x = (int)strtol(p + 1, (char**)&p, 10);
 			if (*p == ',') t.y = (int)strtol(p + 1, (char**)&p, 10);
 			v.push_back(t);
 			while (*p && *p != ';') p++;
@@ -715,6 +716,13 @@ void testInput()
 		if (!t.done && ms >= t.at)
 		{
 			t.done = true;
+			if (t.vk)
+			{
+				log("test key %d", t.vk);
+				input::post(kMain, WM_KEYDOWN, (uint32_t)t.vk, 1);
+				input::post(kMain, WM_KEYUP, (uint32_t)t.vk, 0xC0000001u);
+				continue;
+			}
 			uint32_t lp = (uint32_t)(t.x & 0xffff) | ((uint32_t)t.y << 16);
 			log("test click at %d,%d", t.x, t.y);
 			input::post(kMain, WM_MOUSEMOVE, 0, lp);

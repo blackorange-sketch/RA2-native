@@ -1256,4 +1256,12 @@ bool peekHandle(uint32_t h, void* buf, uint32_t n)
 	off_t pos = lseek(f->fd, 0, SEEK_CUR);
 	return pos >= 0 && pread(f->fd, buf, n, pos) == (ssize_t)n;
 }
+// A host duplicate of an open file handle plus its current position (Bink reads movies inside MIX archives).
+int dupHandle(uint32_t h, int64_t* pos)
+{
+	FileObj* f = fileOf(h);
+	if (!f || f->fd < 0) return -1;
+	*pos = lseek(f->fd, 0, SEEK_CUR);
+	return *pos < 0 ? -1 : dup(f->fd);
+}
 }
