@@ -297,6 +297,16 @@ IMP_ID(U, "CreateWindowExA", CreateWindowExA, 48)
 {
 	log("CreateWindowExA(class %s, title %s, style %x, %d,%d %dx%d)", ARG(1) >= 0x10000 ? gstr(ARG(1)).c_str() : "#", ARG(2) ? gstr(ARG(2)).c_str() : "", ARG(3),
 		(int)ARG(4), (int)ARG(5), (int)ARG(6), (int)ARG(7));
+	// the window procedure sees WM_NCCREATE and WM_CREATE like on Windows (the game creates objects there)
+	if (wndProc)
+	{
+		uint32_t cs = gmalloc(48);   // CREATESTRUCTA
+		const uint32_t v[12] = {ARG(11), ARG(10), ARG(9), ARG(8), ARG(7), ARG(6), ARG(5), ARG(4), ARG(3), ARG(2), ARG(1), ARG(0)};
+		for (int i = 0; i < 12; i++) guest::store<uint32_t>(cs + 4 * i, v[i]);
+		callGuestRet(c, wndProc, {0x30001u, 0x81u, 0u, cs}, 16);   // WM_NCCREATE
+		uint32_t r = callGuestRet(c, wndProc, {0x30001u, 0x01u, 0u, cs}, 16);   // WM_CREATE
+		log("CreateWindowExA: WM_CREATE -> %d", (int)r);
+	}
 	SET(0x30001);
 }
 IMP_ID(U, "DestroyWindow", DestroyWindow, 4) { SET(1); }

@@ -1475,9 +1475,9 @@ static void decodeFn(Reader& r, uint32_t entry, const Options& opt, std::map<uin
 						in.succ.push_back(v);
 						work.push_back(v);
 					}
-					// MSVC's memcpy/memmove index some tables with a negative register (jmp [ecx*4+T], ecx = -4..-1): the
+					// MSVC's memcpy/memmove index some tables with a negative register (jmp [ecx*4+T], ecx = -7..0): the
 					// entries just before the table base are cases too. Code pointers there that land after the jump are taken.
-					for (uint32_t k = 1; k <= 4; k++)
+					for (uint32_t k = 1; k <= 16; k++)
 					{
 						uint32_t v;
 						if (!r.read(tb - k * 4, (uint8_t*)&v, 4) || !r.isCode(v) || v <= pc || v - pc > 0x1000) break;
