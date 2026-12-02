@@ -1,8 +1,8 @@
 name: Android APK
 
-# Builds RA2 Native for arm64 Android. The owner's gamemd.exe comes from the PRIVATE repo blackorange-sketch/ra2-private
-# (GAME_REPO_TOKEN secret). The APK holds code recompiled from it, so it is published only to that private repo's
-# release "apk" (the token needs write access to its contents) - never here.
+# Build check of RA2 Native for arm64 Android. The owner's gamemd.exe comes from the PRIVATE repo
+# blackorange-sketch/ra2-private (GAME_REPO_TOKEN secret). The APK holds code recompiled from it, so it is not
+# published here: the installable APK is built by the "RA2 Native APK" workflow in that private repo (release "apk").
 on:
   workflow_dispatch:
   push:
@@ -88,13 +88,3 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../ra2-native.apk
           ls -la ../ra2-native.apk
           command -v ccache >/dev/null && ccache -s | head -6 || true
-
-      - name: Publish to the private repo
-        env: { GH_TOKEN: '${{ secrets.GAME_REPO_TOKEN }}' }
-        run: |
-          R=blackorange-sketch/ra2-private
-          NOTES="RA2 Native test build of RA2-native ${GITHUB_SHA::7} ($(date -u +%F\ %H:%M) UTC). Android 10+, arm64. SHA-256 $(sha256sum ra2-native.apk | cut -d' ' -f1)"
-          gh release view apk -R $R >/dev/null 2>&1 || gh release create apk -R $R --title "RA2 Native APK" --notes "test builds" --prerelease \
-            || { echo "::error::cannot create a release in $R: GAME_REPO_TOKEN needs Contents: write on it"; exit 1; }
-          gh release upload apk ra2-native.apk -R $R --clobber
-          gh release edit apk -R $R --notes "$NOTES"
