@@ -502,7 +502,14 @@ IMP_ID(WS, "#1111", EnumProtocolsA, 12)
 }
 
 // ================= binkw32: videos are not decoded yet; BinkOpen fails and the game skips the movie
-IMP_ID(BINK, "_BinkOpen@8", BinkOpen, 8) { FIRST(20, "BinkOpen(%s): videos are not supported yet", gstr(ARG(0)).c_str()); SET(0); }
+// Videos are skipped: BinkOpen fails (the game checks it). With BINKFILEHANDLE (0x800000) the first argument is a
+// file handle, not a name.
+IMP_ID(BINK, "_BinkOpen@8", BinkOpen, 8)
+{
+	if (ARG(1) & 0x800000) FIRST(20, "BinkOpen(file handle %x): videos are not supported yet, skipped", ARG(0));
+	else FIRST(20, "BinkOpen(%s): videos are not supported yet, skipped", gstr(ARG(0)).c_str());
+	SET(0);
+}
 IMP_ID(BINK, "_BinkGetError@0", BinkGetError, 0) { static uint32_t s = newStr("video playback is not supported"); SET(s); }
 IMP_ID(BINK, "_BinkSetSoundSystem@8", BinkSetSoundSystem, 8) { SET(1); }
 IMP_ID(BINK, "_BinkOpenDirectSound@4", BinkOpenDirectSound, 4) { SET(0); }
@@ -511,7 +518,7 @@ IMP_ID(BINK, "_BinkClose@4", BinkClose, 4) {}
 IMP_ID(BINK, "_BinkDDSurfaceType@4", BinkDDSurfaceType, 4) { SET(0xffffffff); }
 IMP_ID(BINK, "_BinkGoto@12", BinkGoto, 12) {}
 IMP_ID(BINK, "_BinkPause@8", BinkPause, 8) { SET(0); }
-IMP_ID(BINK, "_BinkNextFrame@4", BinkNextFrame, 4) {}
+IMP_ID(BINK, "_BinkNextFrame@4", BinkNextFrame, 4) { if (ARG(0)) guest::store<uint32_t>(ARG(0) + 12, guest::load<uint32_t>(ARG(0) + 12) + 1); }
 IMP_ID(BINK, "_BinkCopyToBuffer@28", BinkCopyToBuffer, 28) { SET(0); }
 IMP_ID(BINK, "_BinkDoFrame@4", BinkDoFrame, 4) { SET(0); }
 IMP_ID(BINK, "_BinkWait@4", BinkWait, 4) { SET(0); }
