@@ -1200,7 +1200,7 @@ IMP_ID(U, "SetTimer", SetTimer, 16)
 	uint32_t id = ARG(0) ? ARG(1) : 0x1000 + (uint32_t)timers.size();
 	timers.erase(std::remove_if(timers.begin(), timers.end(), [&](const Timer& t) { return t.hwnd == ARG(0) && t.id == id; }), timers.end());
 	timers.push_back({ARG(0), id, std::max<uint32_t>(ARG(2), 10), ARG(3), std::chrono::steady_clock::now() + std::chrono::milliseconds(ARG(2))});
-	log("SetTimer(hwnd %x, id %u, %u ms, proc %x)", ARG(0), id, ARG(2), ARG(3));
+	{ static int n = 0; if (n++ < 30 || verbose()) log("SetTimer(hwnd %x, id %u, %u ms, proc %x)", ARG(0), id, ARG(2), ARG(3)); }
 	SET(id);
 }
 IMP_ID(U, "KillTimer", KillTimer, 8)

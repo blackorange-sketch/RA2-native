@@ -585,8 +585,9 @@ void android_main(android_app* app)
 			// draw only for a new picture, after touches (button highlights) or twice a second (the counter): the
 			// counter then shows the pictures really shown
 			static int64_t lastDraw = 0;
-			bool touched = touchSeen.exchange(false);
-			if (!gfx::pending() && !touched && nowMs() - lastDraw < 500) continue;
+			int64_t since = nowMs() - lastDraw;
+			bool touched = since >= 16 && touchSeen.exchange(false);   // (touches redraw at most 60 times a second)
+			if (!gfx::pending() && !touched && since < 500) continue;
 			lastDraw = nowMs();
 			layout();
 			input::dragTick();

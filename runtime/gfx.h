@@ -14,7 +14,8 @@ void setLooper(void* aLooper);                // the platform thread's looper: w
 bool pending();                             // a picture is waiting to be shown                      // upscaling: 0 smooth (bilinear), 1 sharp, 2 HQ (bicubic), 3 FSR 1
 int width();
 int height();
-void postOverlay(const uint32_t* rgba, int w, int h);   // the game picture or the shell's console (any thread)
+void postOverlay(const uint32_t* rgba, int w, int h);
+void postPicture565(const uint16_t* px, int w, int h, int pitch);   // the game's picture (RGB565, any thread)   // the game picture or the shell's console (any thread)
 bool picture(int& w, int& h);               // size of the last posted picture
 void setViewport(int x, int y, int w, int h);   // where the picture goes on the screen (0 size: whole screen)
 struct Rect { int x, y, w, h; float r, g, b, a; };   // screen pixels, top-left origin
@@ -30,6 +31,7 @@ inline bool pending() { return false; }
 inline int width() { return 0; }
 inline int height() { return 0; }
 inline void postOverlay(const uint32_t*, int, int) {}
+inline void postPicture565(const uint16_t*, int, int, int) {}
 inline bool picture(int&, int&) { return false; }
 inline void setViewport(int, int, int, int) {}
 struct Rect { int x, y, w, h; float r, g, b, a; };

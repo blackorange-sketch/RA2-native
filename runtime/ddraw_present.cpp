@@ -30,16 +30,8 @@ void present(const uint16_t* px, int w, int h, int pitch)
 {
 	uint64_t n = ++gFrames;
 #ifdef __ANDROID__
-	// every picture is posted (the platform thread shows the latest one at the display's rate): skipping one could leave
-	// a stale picture on the screen once the game stops drawing
-	static std::vector<uint32_t> buf;
-	buf.resize((size_t)w * h);
-	for (int y = 0; y < h; y++)
-	{
-		const uint16_t* row = (const uint16_t*)((const uint8_t*)px + (size_t)y * pitch);
-		for (int x = 0; x < w; x++) buf[(size_t)y * w + x] = rgba(row[x]);
-	}
-	gfx::postOverlay(buf.data(), w, h);
+	// every picture is posted as it is (RGB565; the GPU converts it); the platform thread shows the latest one
+	gfx::postPicture565(px, w, h, pitch);
 #else
 	static const char* dir = getenv("RA2_DUMP");
 	static const int every = getenv("RA2_DUMP_EVERY") ? atoi(getenv("RA2_DUMP_EVERY")) : 60;

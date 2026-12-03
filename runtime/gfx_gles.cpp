@@ -25,6 +25,8 @@ EGLContext ctx = EGL_NO_CONTEXT;
 EGLSurface surf = EGL_NO_SURFACE;
 int surfW = 0, surfH = 0;
 std::vector<uint32_t> overlay;
+std::vector<uint16_t> pic565;   // the game's picture as it is (RGB565): converted by the GPU, half the upload
+bool is565 = false, tex565 = false;
 int ovW = 0, ovH = 0, texW = 0, texH = 0;
 bool ovDirty = false;
 int vpX = 0, vpY = 0, vpW = 0, vpH = 0;
@@ -217,6 +219,17 @@ void postOverlay(const uint32_t* rgba, int w, int h)
 {
 	std::lock_guard<std::mutex> l(mu);
 	overlay.assign(rgba, rgba + (size_t)w * h);
+	is565 = false;
+	ovW = w; ovH = h; ovDirty = true;
+	if (looper) ALooper_wake(looper);
+}
+void postPicture565(const uint16_t* px, int w, int h, int pitch)
+{
+	std::lock_guard<std::mutex> l(mu);
+	pic565.resize((size_t)w * h);
+	if (pitch == w * 2) memcpy(pic565.data(), px, (size_t)w * h * 2);
+	else for (int y = 0; y < h; y++) memcpy(&pic565[(size_t)y * w], (const uint8_t*)px + (size_t)y * pitch, (size_t)w * 2);
+	is565 = true;
 	ovW = w; ovH = h; ovDirty = true;
 	if (looper) ALooper_wake(looper);
 }
@@ -235,14 +248,23 @@ bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 		bool hudChanged = hud ? !(hud->size() == lastHud.size() && std::equal(hud->begin(), hud->end(), lastHud.begin(), [](const Rect& a, const Rect& b) { return !memcmp(&a, &b, sizeof a); })) : !lastHud.empty();
 		if (!ovDirty && !force && !hudChanged) return false;
 		if (hud) lastHud = *hud; else lastHud.clear();
-		if (overlay.empty()) return false;
+		if (is565 ? pic565.empty() : overlay.empty()) return false;
 		initGL();
 		glBindTexture(GL_TEXTURE_2D, tex);
 		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 		if (ovDirty)
 		{
-			if (texW != ovW || texH != ovH) { glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ovW, ovH, 0, GL_RGBA, GL_UNSIGNED_BYTE, overlay.data()); texW = ovW; texH = ovH; }
+			bool fresh = texW != ovW || texH != ovH || tex565 != is565;
+			if (is565)
+			{
+				glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+				if (fresh) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB565, ovW, ovH, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pic565.data());
+				else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ovW, ovH, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pic565.data());
+				glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+			}
+			else if (fresh) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ovW, ovH, 0, GL_RGBA, GL_UNSIGNED_BYTE, overlay.data());
 			else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ovW, ovH, GL_RGBA, GL_UNSIGNED_BYTE, overlay.data());
+			texW = ovW; texH = ovH; tex565 = is565;
 			ovDirty = false;
 		}
 		x = vpX; y = vpY; w = vpW; h = vpH;

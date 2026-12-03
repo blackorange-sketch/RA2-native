@@ -38,10 +38,29 @@ void log(const char* f, ...)
 	std::lock_guard<std::mutex> l(logMu);
 	if (!logFp && !config.logFile.empty()) logFp = fopen(config.logFile.c_str(), "a");
 	static const auto t0 = std::chrono::steady_clock::now();
+	auto now = std::chrono::steady_clock::now();
+	double sec = std::chrono::duration<double>(now - t0).count();
+	static bool afterFatal = false;   // everything after a FATAL (the crash report) is kept
+	if (!strncmp(buf, "FATAL", 5)) afterFatal = true;
+	bool important = afterFatal || strstr(buf, "exception") != nullptr;
+	// at most 40 lines a second (the game's debug log can print hundreds: writing them stalled the game on the phone);
+	// the count of dropped lines is reported with the next line that gets through
+	static double winStart = 0;
+	static int inWin = 0, dropped = 0;
+	if (sec - winStart >= 1.0) { winStart = sec; inWin = 0; }
+	if (!important && ++inWin > 40 && !verbose()) { dropped++; return; }
 	char ts[24] = "";
-	if (strncmp(buf, "build ", 6) != 0) snprintf(ts, sizeof ts, "[%7.3f] ", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-	fprintf(stderr, "%s%s\n", ts, buf);
-	if (logFp) { fprintf(logFp, "%s%s\n", ts, buf); fflush(logFp); }
+	if (strncmp(buf, "build ", 6) != 0) snprintf(ts, sizeof ts, "[%7.3f] ", sec);
+	char note[64] = "";
+	if (dropped) { snprintf(note, sizeof note, " (%d lines dropped before this)", dropped); dropped = 0; }
+	fprintf(stderr, "%s%s%s\n", ts, buf, note);
+	if (logFp)
+	{
+		fprintf(logFp, "%s%s%s\n", ts, buf, note);
+		// flushed twice a second (each flush is a slow write to shared storage), and always for errors
+		static double lastFlush = 0;
+		if (important || sec - lastFlush >= 0.5) { fflush(logFp); lastFlush = sec; }
+	}
 	if (logHook) logHook(buf);
 }
 
