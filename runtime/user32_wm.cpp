@@ -74,6 +74,7 @@ std::map<uint32_t, Win> wins;
 std::map<std::string, uint32_t> classProcs;   // registered classes (lower case) -> window procedure
 uint32_t nextHwnd = kMain;
 uint32_t focusWin = 0, captureWin = 0;
+int cursorX = -1, cursorY = -1;   // where the last mouse message was (-1: none yet)
 uint32_t builtinProc[KCount] = {};
 bool quitPosted = false;
 
@@ -632,6 +633,7 @@ void route(uint32_t& hwnd, uint32_t msg, uint32_t& lp)
 	if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST && msg != 0x20a && hwnd == kMain)
 	{
 		int x = (int16_t)(lp & 0xffff), y = (int16_t)(lp >> 16);
+		cursorX = x; cursorY = y;   // GetCursorPos (the main window's client area starts at the screen origin)
 		uint32_t t = captureWin && get(captureWin) ? captureWin : childAt(kMain, x, y);
 		if (t != kMain)
 		{
@@ -1181,4 +1183,15 @@ bool rt::shellActive()
 	for (auto& [h, w] : wins)
 		if (w.kind == KDialog && w.visible() && !w.destroyed) return true;
 	return false;
+}
+
+// The cursor is where the last mouse message put it (the middle of the screen before any): the game scrolls the map
+// when it is at an edge, so a fixed (0, 0) would scroll it to the top-left corner forever.
+IMP_ID(U, "GetCursorPos", GetCursorPos, 4)
+{
+	std::lock_guard<std::recursive_mutex> l(mu);
+	int x = cursorX, y = cursorY;
+	if (x < 0) { int w, h; mainSize(w, h); x = w / 2; y = h / 2; }
+	guest::store<int32_t>(ARG(0), x); guest::store<int32_t>(ARG(0) + 4, y);
+	SET(1);
 }

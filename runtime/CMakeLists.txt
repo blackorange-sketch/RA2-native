@@ -5,7 +5,7 @@ add_compile_definitions(RA3_TRACE)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Generated code (from tools/lift_pe --emit-dir) lives outside the repo.
 set(LIFTED_DIR "" CACHE PATH "directory with lifted_*.cpp, lifted_table.cpp, lifted_decl.h")
-set(RT_SRC guest.cpp imports.cpp pe_loader.cpp heap.cpp rt.cpp fmt.cpp crt.cpp kernel32.cpp misc.cpp input.cpp cursor.cpp ws2.cpp dsound.cpp perfhint.cpp prof.cpp launch.cpp hud.cpp win32_ra2.cpp user32_wm.cpp ddraw.cpp ddraw_present.cpp blowfish_com.cpp westwood/blowfish.cpp bink.cpp)
+set(RT_SRC guest.cpp imports.cpp pe_loader.cpp heap.cpp rt.cpp fmt.cpp crt.cpp kernel32.cpp misc.cpp input.cpp cursor.cpp ws2.cpp dsound.cpp perfhint.cpp prof.cpp launch.cpp hud.cpp win32_ra2.cpp user32_wm.cpp ddraw.cpp ddraw_present.cpp blowfish_com.cpp westwood/blowfish.cpp bink.cpp storage.cpp)
 # Bink movies: a minimal static FFmpeg (tools/build_ffmpeg.sh), prefix with include/ and lib/
 set(FFMPEG_DIR "" CACHE PATH "FFmpeg prefix built by tools/build_ffmpeg.sh")
 add_library(ra2rt STATIC ${RT_SRC})

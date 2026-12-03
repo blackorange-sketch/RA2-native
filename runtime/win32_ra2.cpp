@@ -292,14 +292,6 @@ IMP_ID(U, "AdjustWindowRectEx", AdjustWindowRectEx, 16) { SET(1); }
 IMP_ID(U, "LockWindowUpdate", LockWindowUpdate, 4) { SET(1); }
 IMP_ID(U, "GetDC", GetDC, 4) { SET(0x60001); }
 IMP_ID(U, "ReleaseDC", ReleaseDC, 8) { SET(1); }
-IMP_ID(U, "GetCursorPos", GetCursorPos, 4)
-{
-	// the touch layer keeps the guest cursor in the window messages; the client area starts at the screen origin
-	float x = 0, y = 0, sz; bool pr;
-	input::cursor(x, y, pr, sz);
-	guest::store<int32_t>(ARG(0), (int32_t)x); guest::store<int32_t>(ARG(0) + 4, (int32_t)y);
-	SET(1);
-}
 IMP_ID(U, "SetCursorPos", SetCursorPos, 8) { SET(1); }
 IMP_ID(U, "ShowCursor", ShowCursor, 4) { static int n = 0; n += ARG(0) ? 1 : -1; SET((uint32_t)n); }
 IMP_ID(U, "LoadCursorA", LoadCursorA, 8) { SET(0x40002); }
@@ -494,10 +486,6 @@ IMP_ID(OLE, "CLSIDFromString", CLSIDFromString, 8)
 	memcpy(guest::host(ARG(1)), g, 16);
 	SET(ok ? 0 : 0x800401f3);   // CO_E_CLASSSTRING
 }
-IMP_ID(OLE, "StgCreateDocfile", StgCreateDocfile, 16) { if (ARG(3)) guest::store<uint32_t>(ARG(3), 0); SET(0x80004005); }
-IMP_ID(OLE, "StgOpenStorage", StgOpenStorage, 24) { if (ARG(5)) guest::store<uint32_t>(ARG(5), 0); SET(0x80004005); }
-IMP_ID(OLE, "OleSaveToStream", OleSaveToStream, 8) { SET(0x80004005); }
-IMP_ID(OLE, "OleLoadFromStream", OleLoadFromStream, 12) { SET(0x80004005); }
 IMP_ID(OA, "#2", SysAllocString, 4) { auto s = gwstr(ARG(0)); uint32_t p = gmalloc(2 * s.size() + 6); guest::store<uint32_t>(p, 2 * s.size()); putWStr(p + 4, s); SET(p + 4); }
 IMP_ID(OA, "#6", SysFreeString, 4) { if (ARG(0)) gfree(ARG(0) - 4); }
 IMP_ID(OA, "#8", VariantInit, 4) { memset(guest::host(ARG(0)), 0, 16); }

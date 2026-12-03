@@ -10,7 +10,7 @@ if(NOT FFMPEG_DIR)
 endif()
 set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
 set(RT_FILES guest imports pe_loader heap rt fmt crt kernel32 misc input cursor ws2 dsound perfhint prof launch hud
-  win32_ra2 user32_wm ddraw ddraw_present blowfish_com westwood/blowfish bink gfx_gles)
+  win32_ra2 user32_wm ddraw ddraw_present blowfish_com westwood/blowfish bink storage gfx_gles)
 set(SRC android_main.cpp ${GLUE}/android_native_app_glue.c)
 foreach(f ${RT_FILES})
   list(APPEND SRC ${RT}/${f}.cpp)
