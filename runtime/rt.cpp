@@ -1,3 +1,4 @@
+#include <unordered_map>
 #include "game_build.h"
 #include <string>
 #include <chrono>
@@ -340,8 +341,14 @@ namespace
 {
 std::string lowerStr(std::string s) { std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); }); return s; }
 
+// Directory listings are cached: the game probes thousands of loose files that do not exist (art it then takes from
+// the MIX archives), and on Android's shared storage every stat/readdir is slow (~15 ms per miss before).
+// Anything the runtime creates, deletes or renames calls dirCacheInvalidate().
+std::mutex dcMu;
+std::unordered_map<std::string, std::unordered_map<std::string, std::string>> dirCache;   // dir -> lowercase name -> real name
 std::string resolveCI(const std::string& root, const std::string& rel)
 {
+	std::lock_guard<std::mutex> l(dcMu);
 	std::string cur = root;
 	size_t i = 0;
 	while (i < rel.size())
@@ -352,23 +359,44 @@ std::string resolveCI(const std::string& root, const std::string& rel)
 		i = j + 1;
 		if (part.empty() || part == ".") continue;
 		if (part == "..") { size_t k = cur.rfind('/'); if (k != std::string::npos && k > root.size() - 1) cur = cur.substr(0, k); continue; }
-		std::string direct = cur + "/" + part;
-		struct stat st;
-		if (stat(direct.c_str(), &st) == 0) { cur = direct; continue; }
-		DIR* d = opendir(cur.c_str());
-		bool found = false;
-		if (d)
+		auto it = dirCache.find(cur);
+		if (it == dirCache.end())
 		{
-			std::string want = lowerStr(part);
-			while (auto e = readdir(d))
-				if (lowerStr(e->d_name) == want) { cur += "/" + std::string(e->d_name); found = true; break; }
-			closedir(d);
+			auto& m = dirCache[cur];
+			if (DIR* d = opendir(cur.c_str()))
+			{
+				while (auto e = readdir(d)) m.emplace(lowerStr(e->d_name), e->d_name);
+				closedir(d);
+			}
+			it = dirCache.find(cur);
 		}
-		if (!found) cur = direct;   // does not exist (yet): keep the requested spelling
+		auto f = it->second.find(lowerStr(part));
+		cur += "/" + (f != it->second.end() ? f->second : part);   // missing: keep the requested spelling
 	}
 	return cur;
 }
 }
+
+bool existsCached(const std::string& hp)
+{
+	size_t k = hp.rfind('/');
+	if (k == std::string::npos || k == 0) return true;   // (not worth caching)
+	std::string dir = hp.substr(0, k), leaf = lowerStr(hp.substr(k + 1));
+	std::lock_guard<std::mutex> l(dcMu);
+	auto it = dirCache.find(dir);
+	if (it == dirCache.end())
+	{
+		DIR* d = opendir(dir.c_str());
+		if (!d) return false;
+		auto& m = dirCache[dir];
+		while (auto e = readdir(d)) m.emplace(lowerStr(e->d_name), e->d_name);
+		closedir(d);
+		it = dirCache.find(dir);
+	}
+	return it->second.count(leaf) != 0;
+}
+
+void dirCacheInvalidate() { std::lock_guard<std::mutex> l(dcMu); dirCache.clear(); }
 
 // The game folder is C:\Westwood\RA2 to the game (its working directory); everything else goes to the writable area.
 const char* const kGameDir = "C:\\Westwood\\RA2";

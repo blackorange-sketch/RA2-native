@@ -867,11 +867,14 @@ static void openFile(CPU* c, const std::string& winPath, uint32_t access, uint32
 		if (k != std::string::npos)
 			for (size_t i = 1; i <= k; i++) if (hp[i] == '/' || i == k) mkdir(hp.substr(0, i).c_str(), 0777);
 	}
-	struct stat st;
-	bool isDir = stat(hp.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-	int fd = isDir ? -1 : open(hp.c_str(), flags, 0666);
+	struct stat st = {};
+	bool known = (flags & O_CREAT) || existsCached(hp);   // a missing file fails without touching the (slow) storage
+	bool isDir = known && stat(hp.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+	if (!known) errno = ENOENT;
+	int fd = isDir || !known ? -1 : open(hp.c_str(), flags, 0666);
+	if (fd >= 0 && (flags & O_CREAT)) dirCacheInvalidate();
 	if (fd < 0 && !isDir) { if (getenv("RA3_RINGDUMP") && winPath.find("audio.manifest") != std::string::npos) traceDump();
-	if (!(flags & O_CREAT)) log("open failed: '%s' -> '%s' (errno %d)", winPath.c_str(), hp.c_str(), errno); setLastError(errno == ENOENT ? 2 : errno == EEXIST ? 80 : 5); SET(0xffffffff); return; }
+	{ static int nf = 0; if (!(flags & O_CREAT) && (nf++ < 100 || verbose())) log("open failed: '%s' -> '%s' (errno %d)", winPath.c_str(), hp.c_str(), errno); } setLastError(errno == ENOENT ? 2 : errno == EEXIST ? 80 : 5); SET(0xffffffff); return; }
 	setLastError(disp == 4 && fd >= 0 && st.st_size > 0 ? 183 : 0);
 	{
 		static int opened = 0;
@@ -985,12 +988,12 @@ IMP_STD(K, GetFileInformationByHandle, 2)
 	guest::store<uint32_t>(p + 44, 1);
 	SET(1);
 }
-IMP_STD(K, DeleteFileA, 1) { SET(unlink(hostPath(gstr(ARG(0))).c_str()) == 0); }
-IMP_STD(K, DeleteFileW, 1) { SET(unlink(hostPath(utf16to8(gwstr(ARG(0)))).c_str()) == 0); }
-IMP_STD(K, RemoveDirectoryA, 1) { SET(rmdir(hostPath(gstr(ARG(0))).c_str()) == 0); }
-IMP_STD(K, RemoveDirectoryW, 1) { SET(rmdir(hostPath(utf16to8(gwstr(ARG(0)))).c_str()) == 0); }
-IMP_STD(K, CreateDirectoryW, 2) { SET(mkdir(hostPath(utf16to8(gwstr(ARG(0)))).c_str(), 0777) == 0); }
-IMP_STD(K, MoveFileW, 2) { SET(rename(hostPath(utf16to8(gwstr(ARG(0)))).c_str(), hostPath(utf16to8(gwstr(ARG(1)))).c_str()) == 0); }
+IMP_STD(K, DeleteFileA, 1) { SET(unlink(hostPath(gstr(ARG(0))).c_str()) == 0); dirCacheInvalidate(); }
+IMP_STD(K, DeleteFileW, 1) { SET(unlink(hostPath(utf16to8(gwstr(ARG(0)))).c_str()) == 0); dirCacheInvalidate(); }
+IMP_STD(K, RemoveDirectoryA, 1) { SET(rmdir(hostPath(gstr(ARG(0))).c_str()) == 0); dirCacheInvalidate(); }
+IMP_STD(K, RemoveDirectoryW, 1) { SET(rmdir(hostPath(utf16to8(gwstr(ARG(0)))).c_str()) == 0); dirCacheInvalidate(); }
+IMP_STD(K, CreateDirectoryW, 2) { SET(mkdir(hostPath(utf16to8(gwstr(ARG(0)))).c_str(), 0777) == 0); dirCacheInvalidate(); }
+IMP_STD(K, MoveFileW, 2) { SET(rename(hostPath(utf16to8(gwstr(ARG(0)))).c_str(), hostPath(utf16to8(gwstr(ARG(1)))).c_str()) == 0); dirCacheInvalidate(); }
 IMP_STD(K, CopyFileA, 3)
 {
 	FILE* a = fopen(hostPath(gstr(ARG(0))).c_str(), "rb");
@@ -1000,6 +1003,7 @@ IMP_STD(K, CopyFileA, 3)
 	char buf[65536]; size_t n;
 	while ((n = fread(buf, 1, sizeof buf, a)) > 0) fwrite(buf, 1, n, b);
 	fclose(a); fclose(b);
+	dirCacheInvalidate();
 	SET(1);
 }
 static void diskFree(CPU* c, uint32_t pFree, uint32_t pTotal, uint32_t pTotalFree)
@@ -1243,6 +1247,7 @@ IMP_STD(K, CreateDirectoryA, 2)
 {
 	std::string hp = hostPath(gstr(ARG(0)));
 	for (size_t i = 1; i <= hp.size(); i++) if (i == hp.size() || hp[i] == '/') mkdir(hp.substr(0, i).c_str(), 0777);
+	dirCacheInvalidate();
 	SET(1);
 }
 IMP_STD(K, SetCurrentDirectoryA, 1) { log("SetCurrentDirectoryA(%s)", gstr(ARG(0)).c_str()); SET(1); }

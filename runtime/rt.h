@@ -62,6 +62,8 @@ void audioPause(bool pause);
 void uiUnmap(int& x, int& y);
 void perfHintFrame(uint64_t workNs, int renderTid);   // Android performance hint session (ADPF)
 void fpsPinTick();          // time the game spent in its frame limiter since the last call
+bool existsCached(const std::string& hostPath);   // through the cached listing of its folder
+void dirCacheInvalidate();   // after creating, deleting or renaming files (rt.cpp caches directory listings)
 void ioStats(uint64_t& bytes, uint64_t& us, uint64_t& calls);   // cumulative ReadFile totals
 [[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
