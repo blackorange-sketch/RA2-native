@@ -423,8 +423,10 @@ bool dragged = false;
 int fingers = 0;
 int64_t threeAt = 0;
 
+std::atomic<bool> touchSeen{false};
 int32_t onInput(android_app*, AInputEvent* ev)
 {
+	touchSeen = true;
 	if (gameShown())
 	{
 		int32_t src = AInputEvent_getSource(ev);
@@ -529,6 +531,7 @@ void android_main(android_app* app)
 	app->onAppCmd = onCmd;
 	app->onInputEvent = onInput;
 	ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
+	gfx::setLooper(ALooper_forThread());
 	std::string data = app->activity->internalDataPath ? app->activity->internalDataPath : "/data/local/tmp";
 	// (per game: both share the app's data folder)
 	std::string tag = gb::kExe;
@@ -548,7 +551,8 @@ void android_main(android_app* app)
 		int ev;
 		android_poll_source* src;
 		// while the game runs the loop shows its pictures (the swap waits for the display); otherwise ~10 times a second
-		int timeout = gameShown() ? 4 : 100;
+		// (the game's pictures wake the loop: gfx::setLooper; touches wake it too)
+		int timeout = gameShown() ? 250 : 100;
 		while (ALooper_pollOnce(timeout, nullptr, &ev, (void**)&src) >= 0)
 		{
 			if (src) src->process(app, src);
@@ -578,6 +582,12 @@ void android_main(android_app* app)
 		if (!window) continue;
 		if (gameShown())
 		{
+			// draw only for a new picture, after touches (button highlights) or twice a second (the counter): the
+			// counter then shows the pictures really shown
+			static int64_t lastDraw = 0;
+			bool touched = touchSeen.exchange(false);
+			if (!gfx::pending() && !touched && nowMs() - lastDraw < 500) continue;
+			lastDraw = nowMs();
 			layout();
 			input::dragTick();
 			static std::vector<gfx::Rect> hudRects;

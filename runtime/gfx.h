@@ -9,7 +9,9 @@ namespace gfx
 #ifdef __ANDROID__
 void setWindow(void* aNativeWindow);        // platform thread: window created (non-null) or destroyed (null)
 bool ready();                               // a window surface exists
-void setFilter(int f);                      // upscaling: 0 smooth (bilinear), 1 sharp, 2 HQ (bicubic), 3 FSR 1
+void setFilter(int f);
+void setLooper(void* aLooper);                // the platform thread's looper: woken when a new picture arrives
+bool pending();                             // a picture is waiting to be shown                      // upscaling: 0 smooth (bilinear), 1 sharp, 2 HQ (bicubic), 3 FSR 1
 int width();
 int height();
 void postOverlay(const uint32_t* rgba, int w, int h);   // the game picture or the shell's console (any thread)
@@ -23,6 +25,8 @@ bool drawOverlayAndPresent(bool force = false, const std::vector<Rect>* hud = nu
 inline void setWindow(void*) {}
 inline bool ready() { return false; }
 inline void setFilter(int) {}
+inline void setLooper(void*) {}
+inline bool pending() { return false; }
 inline int width() { return 0; }
 inline int height() { return 0; }
 inline void postOverlay(const uint32_t*, int, int) {}

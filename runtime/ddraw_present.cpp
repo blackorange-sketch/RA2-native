@@ -30,16 +30,6 @@ void present(const uint16_t* px, int w, int h, int pitch)
 {
 	uint64_t n = ++gFrames;
 #ifdef __ANDROID__
-	// The game draws as fast as it can (150+ pictures a second in battles) although the screen shows 60: pace it to the
-	// display by waiting here, on the game's thread, until a 60th of a second has passed since the previous picture.
-	// Its logic runs on its own timers, so only the useless extra pictures go (and the CPU load with them).
-	{
-		using clk = std::chrono::steady_clock;
-		static clk::time_point next = clk::now();
-		auto now = clk::now();
-		if (now < next) { std::this_thread::sleep_until(next); now = next; }
-		next = (now - next > std::chrono::milliseconds(50) ? now : next) + std::chrono::microseconds(16667);
-	}
 	// every picture is posted (the platform thread shows the latest one at the display's rate): skipping one could leave
 	// a stale picture on the screen once the game stops drawing
 	static std::vector<uint32_t> buf;

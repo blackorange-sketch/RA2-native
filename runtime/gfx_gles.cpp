@@ -4,6 +4,7 @@
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <android/looper.h>
 #include <android/native_window.h>
 
 #include <algorithm>
@@ -30,6 +31,7 @@ int vpX = 0, vpY = 0, vpW = 0, vpH = 0;
 GLuint prog = 0, tex = 0, rprog = 0;
 GLint rColor = -1;
 std::vector<Rect> lastHud;
+ALooper* looper = nullptr;
 
 void egl(const char* what)
 {
@@ -216,7 +218,10 @@ void postOverlay(const uint32_t* rgba, int w, int h)
 	std::lock_guard<std::mutex> l(mu);
 	overlay.assign(rgba, rgba + (size_t)w * h);
 	ovW = w; ovH = h; ovDirty = true;
+	if (looper) ALooper_wake(looper);
 }
+void setLooper(void* l) { looper = (ALooper*)l; }
+bool pending() { std::lock_guard<std::mutex> l(mu); return ovDirty; }
 
 bool picture(int& w, int& h) { std::lock_guard<std::mutex> l(mu); w = ovW; h = ovH; return ovW > 0; }
 void setViewport(int x, int y, int w, int h) { std::lock_guard<std::mutex> l(mu); vpX = x; vpY = y; vpW = w; vpH = h; }
