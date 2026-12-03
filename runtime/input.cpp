@@ -813,7 +813,8 @@ void onTouch(int action, int idx, int count, const float* xs, const float* ys)
 				curX = startCX; curY = startCY;
 				// minimap: the right button moves the camera there, held while the finger moves
 				if (onRadar) { dragMode = 3; rDown = true; push(WM_RBUTTONDOWN, mouseFlags(), xy(), 0); }
-				else if (now - downAt >= 250 || hud::mouseMode(0)) { dragMode = 1; lDown = true; push(WM_LBUTTONDOWN, mouseFlags(), xy(), 0); }
+				// (in menus every drag is a left drag: sliders, lists)
+				else if (now - downAt >= 250 || hud::mouseMode(0) || rt::shellActive()) { dragMode = 1; lDown = true; push(WM_LBUTTONDOWN, mouseFlags(), xy(), 0); }
 				else
 				{
 					dragMode = 2; rDown = true;

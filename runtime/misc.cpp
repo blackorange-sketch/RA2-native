@@ -152,9 +152,12 @@ IMP_ID(OLE, "CoInitialize", CoInitialize, 4) { SET(0); }
 IMP_ID(OLE, "CoUninitialize", CoUninitialize, 0) {}
 IMP_ID(OLE, "CoTaskMemFree", CoTaskMemFree, 4) { gfree(ARG(0)); }
 namespace rt { bool createBlowfish(uint32_t clsid, uint32_t iid, uint32_t out); }
+namespace rt { bool comCreateRegistered(CPU* c, uint32_t clsid, uint32_t outer, uint32_t riid, uint32_t ppv, uint32_t& hr); }
 IMP_ID(OLE, "CoCreateInstance", CoCreateInstance, 20)
 {
 	if (ARG(4) && createBlowfish(ARG(0), ARG(3), ARG(4))) { SET(0); return; }   // blowfish_com.cpp
+	uint32_t hr;
+	if (ARG(4) && comCreateRegistered(c, ARG(0), ARG(1), ARG(3), ARG(4), hr)) { SET(hr); return; }   // the game's own classes
 	if (ARG(4)) guest::store<uint32_t>(ARG(4), 0);
 	SET(0x80040154);   // REGDB_E_CLASSNOTREG
 }

@@ -261,7 +261,8 @@ IMP_ID(BINK, "_BinkOpen@8", BinkOpen, 8)
 		lastError = "no video stream";
 		destroy(m); SET(0); return;
 	}
-	if (m->as >= 0 && (m->adec = openDecoder(m->fmt->streams[m->as])))
+	static const bool noAudio = getenv("RA2_NOBINKAUDIO") != nullptr;
+	if (m->as >= 0 && !noAudio && (m->adec = openDecoder(m->fmt->streams[m->as])))
 		m->audio = dsnd::streamOpen(m->adec->sample_rate);
 	m->vframe = av_frame_alloc();
 	m->tmp = av_frame_alloc();

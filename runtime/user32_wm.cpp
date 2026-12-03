@@ -63,6 +63,8 @@ struct Win
 	std::vector<std::pair<std::string, uint32_t>> items;
 	int sel = -1, top = 0, itemH = 16;
 	int rmin = 0, rmax = 100, pos = 0, page = 0;
+	int dropH = 0;                  // combo box: the height given at creation (selection field + drop-down list)
+	bool dropped = false;
 	bool visible() const { return (style & WS_VISIBLE) != 0; }
 	bool enabled() const { return !(style & WS_DISABLED); }
 };
@@ -163,12 +165,23 @@ bool listMsg(CPU* c, Win* w, uint32_t m, uint32_t wp, uint32_t lp, uint32_t& r)
 	if (lb && m == 0x185) { if (lp == 0xffffffff || (int)lp < n) w->sel = wp ? (int)lp : -1; r = 0; return true; }         // LB_SETSEL
 	if (lb && m == 0x197) { w->top = std::max(0, (int)wp); r = 0; w->invalid = true; return true; }                         // LB_SETTOPINDEX
 	if (lb && m == 0x18e) { r = (uint32_t)w->top; return true; }                                                           // LB_GETTOPINDEX
+	if (!lb && m == 0x153 && wp == 0xffffffff) { if ((int)lp > 0) w->h = (int)lp + 6; r = 0; return true; }                // CB_SETITEMHEIGHT(-1): the selection field
+	if (!lb && m == 0x154 && wp == 0xffffffff) { r = (uint32_t)std::max(0, w->h - 6); return true; }
 	if (is(0x1a0, 0x153)) { if ((int)lp > 0) w->itemH = (int)lp; r = 0; return true; }                                      // SETITEMHEIGHT
 	if (is(0x1a1, 0x154)) { r = (uint32_t)w->itemH; return true; }                                                          // GETITEMHEIGHT
+	if (!lb && m == 0x152)                                                                                                  // CB_GETDROPPEDCONTROLRECT (screen)
+	{
+		int x, y; origin(w->hwnd, x, y);
+		int h = std::max(w->dropH, w->h + w->itemH * std::min<int>(std::max<int>((int)w->items.size(), 1), 8) + 2);
+		// the whole combo box when dropped down: the selection field and the list
+		guest::store<int32_t>(lp, x); guest::store<int32_t>(lp + 4, y); guest::store<int32_t>(lp + 8, x + w->w); guest::store<int32_t>(lp + 12, y + h);
+		r = 1; return true;
+	}
+	if (!lb && m == 0x14f) { w->dropped = wp != 0; r = 1; return true; }                                                    // CB_SHOWDROPDOWN
+	if (!lb && m == 0x157) { r = w->dropped ? 1 : 0; return true; }                                                          // CB_GETDROPPEDSTATE
 	if (lb && m == 0x198) { if (lp) { guest::store<int32_t>(lp, 0); guest::store<int32_t>(lp + 4, ((int)wp - w->top) * w->itemH);
 		guest::store<int32_t>(lp + 8, w->w); guest::store<int32_t>(lp + 12, ((int)wp - w->top + 1) * w->itemH); } r = 0; return true; }   // LB_GETITEMRECT
 	if (lb && m == 0x1a9) { int i = itemAt(w, (int16_t)(lp >> 16)); r = i < 0 ? 0x10000u | (uint32_t)n : (uint32_t)i; return true; }   // LB_ITEMFROMPOINT
-	if (!lb && (m == 0x14f || m == 0x157)) { r = 0; return true; }                                                           // CB_SHOWDROPDOWN / GETDROPPEDSTATE
 	return false;
 }
 
@@ -442,6 +455,8 @@ uint32_t create(CPU* c, uint32_t exstyle, const std::string& cls, const std::str
 		else { n.x = x; n.y = y; n.w = w; n.h = h; }
 		n.text = title;
 		if (n.kind == KCombo || n.kind == KList) n.itemH = 16;
+		// like Windows: a drop-down combo box's window is only its selection field; the height asked for includes the list
+		if (n.kind == KCombo && (style & 3) >= 2) { n.dropH = h; n.h = std::min(h, n.itemH + 6); }
 		if (Win* p = get(parent)) p->children.push_back(hwnd);
 	}
 	if (!dlgProc)
@@ -603,6 +618,9 @@ uint32_t childAt(uint32_t h, int x, int y)   // x, y in h's client area
 	{
 		Win* k = get(*it);
 		if (!k || !k->visible()) continue;
+		// static controls without SS_NOTIFY answer WM_NCHITTEST with HTTRANSPARENT: the mouse goes to what is below them
+		// (the campaign screen's side icons are such statics; the dialog hit-tests them itself)
+		if (k->kind == KStatic && !(k->style & 0x100)) continue;
 		if (x >= k->x && y >= k->y && x < k->x + k->w && y < k->y + k->h)
 			return k->enabled() ? childAt(*it, x - k->x, y - k->y) : h;
 	}
@@ -775,7 +793,13 @@ static void moveTo(CPU* c, uint32_t h, int x, int y, int cx, int cy, bool move, 
 		Win* w = get(h);
 		if (!w) return;
 		if (move && h != kMain) { w->x = x; w->y = y; }
-		if (size && h != kMain) { w->w = cx; w->h = cy; }
+		if (size && h != kMain)
+		{
+			w->w = cx;
+			if (w->dropH) w->dropH = cy;   // a drop-down combo box keeps its selection field's height; this sizes the list
+			else w->h = cy;
+		}
+		cy = w->h;
 		w->invalid = true;
 	}
 	if (size) send(c, h, WM_SIZE, 0, (uint32_t)(cx & 0xffff) | ((uint32_t)cy << 16));
@@ -1149,4 +1173,12 @@ IMP_ID(U, "KillTimer", KillTimer, 8)
 	std::lock_guard<std::recursive_mutex> l(mu);
 	timers.erase(std::remove_if(timers.begin(), timers.end(), [&](const Timer& t) { return t.hwnd == ARG(0) && t.id == ARG(1); }), timers.end());
 	SET(1);
+}
+
+bool rt::shellActive()
+{
+	std::lock_guard<std::recursive_mutex> l(mu);
+	for (auto& [h, w] : wins)
+		if (w.kind == KDialog && w.visible() && !w.destroyed) return true;
+	return false;
 }

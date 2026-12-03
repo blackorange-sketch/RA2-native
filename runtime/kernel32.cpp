@@ -471,7 +471,24 @@ IMP_STD(K, TlsSetValue, 2) { guest::store<uint32_t>(thisThread().teb + 0x1000 + 
 IMP_STD(K, TlsGetValue, 1) { SET(guest::load<uint32_t>(thisThread().teb + 0x1000 + 4 * ARG(0))); }
 IMP_STD(K, GetLastError, 0) { SET(guest::load<uint32_t>(lastErrorAddr())); }
 IMP_STD(K, SetLastError, 1) { setLastError(ARG(0)); }
-IMP_STD(K, RaiseException, 4) { if (ARG(0) == 0x406d1388) return; fatal("RaiseException(code %08x)", ARG(0)); }
+IMP_STD(K, RaiseException, 4)
+{
+	if (ARG(0) == 0x406d1388) return;   // thread naming
+	if (ARG(0) == 0xe06d7363 && ARG(2) >= 3 && ARG(3))
+	{
+		// a C++ throw: args = magic, object, ThrowInfo; name the thrown types and where it came from
+		uint32_t ti = guest::load<uint32_t>(ARG(3) + 8), cta = ti ? guest::load<uint32_t>(ti + 12) : 0;
+		uint32_t n = cta ? guest::load<uint32_t>(cta) : 0;
+		for (uint32_t i = 0; i < n && i < 4; i++)
+		{
+			uint32_t ct = guest::load<uint32_t>(cta + 4 + 4 * i), td = guest::load<uint32_t>(ct + 4);
+			log("C++ exception type %s", gstr(td + 8).c_str());
+		}
+		uint32_t esp = c->r[ESP];
+		for (int i = 0; i < 64; i++) { uint32_t v = guest::load<uint32_t>(esp + 4 * i); if (v >= 0x401000 && v < 0x7e0000) log("  stack +%02x: %08x", 4 * i, v); }
+	}
+	fatal("RaiseException(code %08x)", ARG(0));
+}
 IMP_STD(K, SetUnhandledExceptionFilter, 1) { SET(0); }
 IMP_STD(K, UnhandledExceptionFilter, 1) { SET(0); }
 IMP_STD(K, IsDebuggerPresent, 0) { SET(0); }

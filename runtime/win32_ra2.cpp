@@ -389,13 +389,111 @@ IMP_ID(G, "ModifyWorldTransform", ModifyWorldTransform, 12) { SET(1); }
 // ================= OLE / OLEAUT32 (the game registers a COM automation object; nothing uses it here)
 IMP_ID(OLE, "OleInitialize", OleInitialize, 4) { SET(0); }
 IMP_ID(OLE, "OleUninitialize", OleUninitialize, 0) {}
-IMP_ID(OLE, "CoRegisterClassObject", CoRegisterClassObject, 20) { if (ARG(4)) guest::store<uint32_t>(ARG(4), 1); SET(0); }
-IMP_ID(OLE, "CoRevokeClassObject", CoRevokeClassObject, 4) { SET(0); }
+// In-process COM classes the game registers itself (the locomotors: Drive, Hover, Fly... are created by CLSID from
+// the rules, e.g. Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}).
+namespace
+{
+struct ComClass { uint8_t clsid[16]; uint32_t unk; uint32_t cookie; };
+std::vector<ComClass> comClasses;
+uint32_t nextCookie = 1;
+}
+namespace rt
+{
+// CoCreateInstance for a class registered with CoRegisterClassObject; false if none
+bool comCreateRegistered(CPU* c, uint32_t clsid, uint32_t outer, uint32_t riid, uint32_t ppv, uint32_t& hr)
+{
+	for (auto& k : comClasses)
+		if (!memcmp(k.clsid, guest::host(clsid), 16))
+		{
+			// IClassFactory::CreateInstance(this, outer, riid, ppv) is method 3
+			uint32_t vt = guest::load<uint32_t>(k.unk);
+			hr = callGuestRet(c, guest::load<uint32_t>(vt + 12), {k.unk, outer, riid, ppv}, 16);
+			return true;
+		}
+	return false;
+}
+bool comClassObject(CPU* c, uint32_t clsid, uint32_t riid, uint32_t ppv, uint32_t& hr)
+{
+	for (auto& k : comClasses)
+		if (!memcmp(k.clsid, guest::host(clsid), 16))
+		{
+			uint32_t vt = guest::load<uint32_t>(k.unk);   // IUnknown::QueryInterface
+			hr = callGuestRet(c, guest::load<uint32_t>(vt), {k.unk, riid, ppv}, 12);
+			return true;
+		}
+	return false;
+}
+}
+IMP_ID(OLE, "CoRegisterClassObject", CoRegisterClassObject, 20)
+{
+	ComClass k;
+	memcpy(k.clsid, guest::host(ARG(0)), 16);
+	k.unk = ARG(1);
+	k.cookie = nextCookie++;
+	if (k.unk) callGuestRet(c, guest::load<uint32_t>(guest::load<uint32_t>(k.unk) + 4), {k.unk}, 4);   // AddRef
+	comClasses.push_back(k);
+	if (ARG(4)) guest::store<uint32_t>(ARG(4), k.cookie);
+	SET(0);
+}
+IMP_ID(OLE, "CoRevokeClassObject", CoRevokeClassObject, 4)
+{
+	for (size_t i = 0; i < comClasses.size(); i++)
+		if (comClasses[i].cookie == ARG(0)) { comClasses.erase(comClasses.begin() + i); break; }
+	SET(0);
+}
+IMP_ID(OLE, "CoGetClassObject", CoGetClassObject, 20)
+{
+	uint32_t hr;
+	if (comClassObject(c, ARG(0), ARG(3), ARG(4), hr)) { SET(hr); return; }
+	if (ARG(4)) guest::store<uint32_t>(ARG(4), 0);
+	SET(0x80040154);
+}
 IMP_ID(OLE, "CoDisconnectObject", CoDisconnectObject, 8) { SET(0); }
 IMP_ID(OLE, "CoFileTimeNow", CoFileTimeNow, 4) { guest::store<uint64_t>(ARG(0), ((uint64_t)time(nullptr) + 11644473600ull) * 10000000ull); SET(0); }
-IMP_ID(OLE, "StringFromGUID2", StringFromGUID2, 12) { SET(putWStr(ARG(1), u"{00000000-0000-0000-0000-000000000000}") + 1); }
-IMP_ID(OLE, "StringFromCLSID", StringFromCLSID, 8) { uint32_t p = gmalloc(80); putWStr(p, u"{00000000-0000-0000-0000-000000000000}"); guest::store<uint32_t>(ARG(1), p); SET(0); }
-IMP_ID(OLE, "CLSIDFromString", CLSIDFromString, 8) { memset(guest::host(ARG(1)), 0, 16); SET(0); }
+namespace
+{
+std::string guidText(const uint8_t* g)
+{
+	uint32_t d1; uint16_t d2, d3;
+	memcpy(&d1, g, 4); memcpy(&d2, g + 4, 2); memcpy(&d3, g + 6, 2);
+	char b[40];
+	snprintf(b, sizeof b, "{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", d1, d2, d3, g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
+	return b;
+}
+bool parseGuid(const std::string& s, uint8_t* g)
+{
+	unsigned d1, d2, d3, b[8];
+	const char* p = s.c_str();
+	if (*p == '{') p++;
+	if (sscanf(p, "%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x", &d1, &d2, &d3, &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6], &b[7]) != 11) return false;
+	uint16_t w2 = (uint16_t)d2, w3 = (uint16_t)d3;
+	memcpy(g, &d1, 4); memcpy(g + 4, &w2, 2); memcpy(g + 6, &w3, 2);
+	for (int i = 0; i < 8; i++) g[8 + i] = (uint8_t)b[i];
+	return true;
+}
+std::u16string widen(const std::string& s) { return std::u16string(s.begin(), s.end()); }
+}
+IMP_ID(OLE, "StringFromGUID2", StringFromGUID2, 12)
+{
+	std::string t = guidText((const uint8_t*)guest::host(ARG(0)));
+	if ((int)ARG(2) < (int)t.size() + 1) { SET(0); return; }
+	SET(putWStr(ARG(1), widen(t)) + 1);
+}
+IMP_ID(OLE, "StringFromCLSID", StringFromCLSID, 8)
+{
+	uint32_t p = gmalloc(80);
+	putWStr(p, widen(guidText((const uint8_t*)guest::host(ARG(0)))));
+	guest::store<uint32_t>(ARG(1), p);
+	SET(0);
+}
+IMP_ID(OLE, "CLSIDFromString", CLSIDFromString, 8)
+{
+	std::string s = utf16to8(gwstr(ARG(0)));
+	uint8_t g[16] = {};
+	bool ok = parseGuid(s, g);
+	memcpy(guest::host(ARG(1)), g, 16);
+	SET(ok ? 0 : 0x800401f3);   // CO_E_CLASSSTRING
+}
 IMP_ID(OLE, "StgCreateDocfile", StgCreateDocfile, 16) { if (ARG(3)) guest::store<uint32_t>(ARG(3), 0); SET(0x80004005); }
 IMP_ID(OLE, "StgOpenStorage", StgOpenStorage, 24) { if (ARG(5)) guest::store<uint32_t>(ARG(5), 0); SET(0x80004005); }
 IMP_ID(OLE, "OleSaveToStream", OleSaveToStream, 8) { SET(0x80004005); }

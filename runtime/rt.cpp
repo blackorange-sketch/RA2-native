@@ -520,7 +520,7 @@ std::string commandLine()
 	return std::string("\"") + kGameDir + "\\" + gb::kExe + "\"";
 }
 }
-namespace rt { bool verbose() { static bool v = access("/sdcard/ra2_verbose", F_OK) == 0; return v; } }
+namespace rt { bool verbose() { static bool v = getenv("RA2_VERBOSE") || access("/sdcard/ra2_verbose", F_OK) == 0; return v; } }
 // Gates and hooks the lifter can insert (tools/lift: RA3_GATES / RA3_HOOKS): none are used for RA2 yet.
 bool ra3_gate(CPU*, uint32_t) { return false; }
 void ra3_hook_after(CPU* c, uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t ecx)
