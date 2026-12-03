@@ -410,7 +410,8 @@ std::string hostPath(const std::string& win)
 	while (p.rfind("./", 0) == 0) p.erase(0, 2);
 	// files of the game folder: a chosen language pack (config.langDir) replaces the ones it has
 	auto inGame = [](const std::string& rel) {
-		if (!config.langDir.empty() && !rel.empty())
+		// (files only: not the folder itself, "." or a wildcard search, which list the game folder)
+		if (!config.langDir.empty() && !rel.empty() && rel != "." && rel.find_first_of("*?") == std::string::npos)
 		{
 			std::string l = resolveCI(config.langDir, rel);
 			if (existsCached(l)) return l;

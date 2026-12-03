@@ -739,8 +739,8 @@ void testInput()
 			if (t.vk)
 			{
 				log("test key %d", t.vk);
-				input::post(kMain, WM_KEYDOWN, (uint32_t)t.vk, 1);
-				input::post(kMain, WM_KEYUP, (uint32_t)t.vk, 0xC0000001u);
+				input::post(kMain, WM_KEYDOWN, (uint32_t)t.vk, t.vk == 27 ? 0x00010001u : 1u);
+				input::post(kMain, WM_KEYUP, (uint32_t)t.vk, t.vk == 27 ? 0xC0010001u : 0xC0000001u);
 				continue;
 			}
 			uint32_t lp = (uint32_t)(t.x & 0xffff) | ((uint32_t)t.y << 16);
@@ -748,7 +748,7 @@ void testInput()
 			log("test click at %d,%d", t.x, t.y);
 			input::post(kMain, WM_MOUSEMOVE, 0, lp);
 			input::post(kMain, WM_LBUTTONDOWN, 1, lp);
-			TestClick up = t; up.at = ms + 100; up.done = false; up.phase = 1;
+			TestClick up = t; up.at = ms + (getenv("RA2_HOLD") ? atoi(getenv("RA2_HOLD")) : 100); up.done = false; up.phase = 1;
 			testClicks.push_back(up);
 			break;   // (the vector grew)
 		}
@@ -793,6 +793,7 @@ IMP_ID(U, "UpdateWindow", UpdateWindow, 4)
 }
 static void moveTo(CPU* c, uint32_t h, int x, int y, int cx, int cy, bool move, bool size)
 {
+	{ static const bool msglog = getenv("RA2_MSGLOG") != nullptr; if (msglog) log("move %x to %d,%d %dx%d (%d%d)", h, x, y, cx, cy, move, size); }
 	{
 		std::lock_guard<std::recursive_mutex> l(mu);
 		Win* w = get(h);
@@ -1195,6 +1196,7 @@ IMP_ID(U, "GetCursorPos", GetCursorPos, 4)
 	std::lock_guard<std::recursive_mutex> l(mu);
 	int x = cursorX, y = cursorY;
 	if (x < 0) { int w, h; mainSize(w, h); x = w / 2; y = h / 2; }
+	{ static const bool tr = getenv("RA2_TRACECUR") != nullptr; static int n = 0; if (tr && n++ % 500 == 0) log("GetCursorPos #%d -> %d,%d", n, x, y); }
 	guest::store<int32_t>(ARG(0), x); guest::store<int32_t>(ARG(0) + 4, y);
 	SET(1);
 }

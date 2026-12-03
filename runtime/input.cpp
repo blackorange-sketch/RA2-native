@@ -91,9 +91,11 @@ void mapTo(float sx, float sy)
 }
 
 // the minimap in the top right corner of the in-game HUD (the HUD scales with the back buffer height)
-bool inRadar(int x, int y) { return x >= bw - bh * 275 / 1000 && x <= bw - bh * 15 / 1000 && y >= bh * 10 / 1000 && y <= bh * 280 / 1000; }
+// (RA3: its minimap; RA2 takes ordinary left clicks on its radar, so no special handling)
+bool inRadar(int, int) { return false; }
 
-constexpr bool kOnScreenButtons = false;
+// the on-screen buttons (keyboard, mouse modes, custom keys) work in battles; in the menus every touch goes to the game
+inline bool onScreenButtons() { return !rt::shellActive(); }
 // gesture state
 int prevCount = 0;
 int64_t downAt = 0, twoAt = 0;
@@ -638,7 +640,7 @@ void onMouse(int action, float x, float y, int buttons, float vscroll)
 	buttons &= 7;
 	int changed = buttons ^ held;
 	if ((changed & 1) && (buttons & 1))
-	if (kOnScreenButtons)
+	if (onScreenButtons())
 	{
 		int bx, by, bw2, bh2;
 		kbButtonRect(bx, by, bw2, bh2);
@@ -754,14 +756,14 @@ void onTouch(int action, int idx, int count, const float* xs, const float* ys)
 	enum { DOWN = 0, UP = 1, MOVE = 2, CANCEL = 3, PDOWN = 5, PUP = 6 };
 	int64_t now = nowMs();
 	// RA2: the on-screen key panels and the keyboard button are not drawn yet, so they take no touches
-	if (kOnScreenButtons)
+	if (onScreenButtons())
 	{
 		std::vector<hud::KeyEv> kev;
 		bool used = hud::onTouch(action, idx, count, xs, ys, kev);
 		applyKeyEvs(kev);   // (Alt arrives as WM_SYSKEYDOWN/UP with the context bit, as on Windows)
 		if (used) { swallow = (action == 0 || action == 5) ? true : swallow; if (action == 1 || action == 3) swallow = false; return; }
 	}
-	if (kOnScreenButtons)
+	if (onScreenButtons())
 	{
 		int bx, by, bw2, bh2;
 		kbButtonRect(bx, by, bw2, bh2);
@@ -963,6 +965,7 @@ int16_t keyState(uint32_t vk)
 	// mouse buttons as the game's message queue sees them: a tap is queued as down+up at once, and the game must still
 	// see the button held while it handles the down message (minimap camera jump)
 	bool d = vk < 256 && (vk == 1 ? lGot : vk == 2 ? rGot : vk == 4 ? mGot : keys[vk]);
+	{ static const bool tr = getenv("RA2_TRACECUR") != nullptr; static int n = 0; if (tr && vk <= 2 && (n++ % 500 == 0 || d)) log("keyState(%u) #%d -> %d", vk, n, d); }
 	return d ? (int16_t)0x8001 : 0;
 }
 }

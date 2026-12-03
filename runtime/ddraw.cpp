@@ -3,6 +3,7 @@
 // handed to the presenter (ddraw_present.cpp: OpenGL ES on Android, optional frame dumps on the PC runner).
 #include <algorithm>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include <map>
@@ -68,6 +69,7 @@ uint32_t vtables[KCount] = {};
 std::vector<std::pair<Kind, int>> methodIds;
 Obj* primary = nullptr;
 uint32_t modeW = 640, modeH = 480, modeBpp = 16;
+const auto kT0 = std::chrono::steady_clock::now();
 
 void dispatch(CPU* c);
 
@@ -417,6 +419,8 @@ void dispatch(CPU* c)
 		{
 			// (destRect, srcSurface, srcRect, flags, DDBLTFX*)
 			uint32_t flags = ARG(4);
+			if (static const char* tb = getenv("RA2_TRACEBLT"); tb && std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - kT0).count() >= atoi(tb))
+			{ static int n = 0; if (n++ < 60) { Obj* s = find(ARG(2)); log("Blt %08x (caps %x %ux%u) <- %08x (%ux%u) flags %x", o->addr, o->caps, o->w, o->h, ARG(2), s ? s->w : 0, s ? s->h : 0, flags); } }
 			Rect dr = readRect(ARG(1), o);
 			if (flags & 0x400)   // DDBLT_COLORFILL: DDBLTFX.dwFillColor at +80
 				fill(o, dr, (uint16_t)guest::load<uint32_t>(ARG(5) + 80));

@@ -48,6 +48,7 @@ struct Obj
 	bool writable = false;
 	std::shared_ptr<Node> root;   // the root node (to save on commit) and its file
 	std::string rootFile;
+	std::shared_ptr<bool> dirty = std::make_shared<bool>(false);   // shared by a root and everything opened from it
 };
 
 std::recursive_mutex mu;
@@ -106,7 +107,8 @@ bool readNode(const std::vector<uint8_t>& d, size_t& p, Node& n, int depth)
 }
 bool saveRoot(const Obj* o)
 {
-	if (!o->root || o->rootFile.empty()) return false;
+	if (!o->root || o->rootFile.empty() || !*o->dirty) return false;   // (opened to read the description: nothing to write)
+	*o->dirty = false;
 	std::vector<uint8_t> out = {'R', 'A', '2', 'S', 'T', 'G', '1', '\n'};
 	writeNode(out, *o->root);
 	std::string tmp = o->rootFile + ".tmp";
@@ -173,6 +175,7 @@ void method(CPU* c)
 		{
 			if (!o->writable) { SET(0x800300fe); return; }   // STG_E_ACCESSDENIED... (STG_E_CANTSAVE)
 			size_t n = ARG(2);
+			*o->dirty = true;
 			if (o->pos + n > d.size()) d.resize(o->pos + n);
 			if (n) memcpy(d.data() + o->pos, guest::host(ARG(1)), n);
 			o->pos += n;
@@ -190,7 +193,7 @@ void method(CPU* c)
 			SET(S_OK);
 			return;
 		}
-		case 6: d.resize((size_t)ARG(1)); SET(S_OK); return;   // SetSize
+		case 6: d.resize((size_t)ARG(1)); *o->dirty = true; SET(S_OK); return;   // SetSize
 		case 8: case 9: SET(S_OK); return;                    // Commit / Revert
 		case 10: case 11: SET(S_OK); return;                  // Lock / UnlockRegion
 		case 12: putStat(ARG(1), o, "", ARG(2) | 1); SET(S_OK); return;
@@ -222,6 +225,7 @@ void method(CPU* c)
 			if (!o->writable) { SET(0x80030005); return; }   // STG_E_ACCESSDENIED
 			k = std::make_shared<Node>();
 			k->storage = wantStg;
+			*o->dirty = true;
 			if (it == n.kids.end()) n.order.push_back(key);
 			n.kids[key] = k; n.realName[key] = name;
 		}
@@ -235,6 +239,7 @@ void method(CPU* c)
 		no->node = k;
 		no->writable = o->writable;
 		no->root = o->root;
+		no->dirty = o->dirty;
 		guest::store<uint32_t>(out, makeObj(std::move(no)));
 		SET(S_OK);
 		return;
@@ -244,11 +249,11 @@ void method(CPU* c)
 	case 12:   // DestroyElement(name)
 	{
 		std::string key = lowerS(utf16to8(gwstr(ARG(1))));
-		if (n.kids.erase(key)) { n.order.erase(std::find(n.order.begin(), n.order.end(), key)); n.realName.erase(key); SET(S_OK); }
+		if (n.kids.erase(key)) { *o->dirty = true; n.order.erase(std::find(n.order.begin(), n.order.end(), key)); n.realName.erase(key); SET(S_OK); }
 		else SET(STG_E_FILENOTFOUND);
 		return;
 	}
-	case 15: memcpy(n.clsid, guest::host(ARG(1)), 16); SET(S_OK); return;   // SetClass
+	case 15: memcpy(n.clsid, guest::host(ARG(1)), 16); *o->dirty = true; SET(S_OK); return;   // SetClass
 	case 14: case 16: SET(S_OK); return;                                    // SetElementTimes / SetStateBits
 	case 17: putStat(ARG(1), o, o->rootFile, ARG(2)); SET(S_OK); return;    // Stat
 	default: log("IStorage method %u not implemented", m); SET(E_NOTIMPL); return;
@@ -303,6 +308,7 @@ IMP_ID(OLE, "StgCreateDocfile", StgCreateDocfile, 16)
 	o->node->storage = true;
 	o->writable = true;
 	o->rootFile = file;
+	*o->dirty = true;
 	log("storage: create %s (mode %x)", file.c_str(), ARG(1));
 	guest::store<uint32_t>(ARG(3), makeObj(std::move(o)));
 	SET(S_OK);

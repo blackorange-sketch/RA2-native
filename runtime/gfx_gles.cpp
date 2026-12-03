@@ -6,6 +6,8 @@
 #include <GLES3/gl3.h>
 #include <android/native_window.h>
 
+#include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -25,7 +27,9 @@ std::vector<uint32_t> overlay;
 int ovW = 0, ovH = 0, texW = 0, texH = 0;
 bool ovDirty = false;
 int vpX = 0, vpY = 0, vpW = 0, vpH = 0;
-GLuint prog = 0, tex = 0;
+GLuint prog = 0, tex = 0, rprog = 0;
+GLint rColor = -1;
+std::vector<Rect> lastHud;
 
 void egl(const char* what)
 {
@@ -54,6 +58,13 @@ void initGL()
 	glAttachShader(prog, v);
 	glAttachShader(prog, f);
 	glLinkProgram(prog);
+	const char* rfs = "#version 300 es\nprecision mediump float;\nuniform vec4 c;\nout vec4 o;\nvoid main(){ o = c; }\n";
+	GLuint rf = compile(GL_FRAGMENT_SHADER, rfs);
+	rprog = glCreateProgram();
+	glAttachShader(rprog, v);
+	glAttachShader(rprog, rf);
+	glLinkProgram(rprog);
+	rColor = glGetUniformLocation(rprog, "c");
 	glGenTextures(1, &tex);
 	glBindTexture(GL_TEXTURE_2D, tex);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -115,13 +126,15 @@ void postOverlay(const uint32_t* rgba, int w, int h)
 bool picture(int& w, int& h) { std::lock_guard<std::mutex> l(mu); w = ovW; h = ovH; return ovW > 0; }
 void setViewport(int x, int y, int w, int h) { std::lock_guard<std::mutex> l(mu); vpX = x; vpY = y; vpW = w; vpH = h; }
 
-bool drawOverlayAndPresent(bool force)
+bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 {
 	if (surf == EGL_NO_SURFACE) return false;
 	int x, y, w, h;
 	{
 		std::lock_guard<std::mutex> l(mu);
-		if (!ovDirty && !force) return false;
+		bool hudChanged = hud ? !(hud->size() == lastHud.size() && std::equal(hud->begin(), hud->end(), lastHud.begin(), [](const Rect& a, const Rect& b) { return !memcmp(&a, &b, sizeof a); })) : !lastHud.empty();
+		if (!ovDirty && !force && !hudChanged) return false;
+		if (hud) lastHud = *hud; else lastHud.clear();
 		if (overlay.empty()) return false;
 		initGL();
 		glBindTexture(GL_TEXTURE_2D, tex);
@@ -145,6 +158,21 @@ bool drawOverlayAndPresent(bool force)
 	glUniform1i(glGetUniformLocation(prog, "t"), 0);
 	glBindVertexArray(0);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
+	if (!lastHud.empty())
+	{
+		// the buttons: one full-viewport triangle per rectangle, blended (translucent fills)
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		glUseProgram(rprog);
+		for (const Rect& r : lastHud)
+		{
+			if (r.w <= 0 || r.h <= 0) continue;
+			glViewport(r.x, surfH - r.y - r.h, r.w, r.h);
+			glUniform4f(rColor, r.r, r.g, r.b, r.a);
+			glDrawArrays(GL_TRIANGLES, 0, 3);
+		}
+		glDisable(GL_BLEND);
+	}
 	eglSwapBuffers(dpy, surf);
 	return true;
 }

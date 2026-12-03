@@ -23,6 +23,7 @@
 #include "font8x16.h"
 #include "game_build.h"
 #include "gfx.h"
+#include "hud.h"
 #include "input.h"
 #include "launch.h"
 
@@ -263,6 +264,15 @@ void layout()
 	int w = sw, h = sh;
 	if ((int64_t)sw * ph > (int64_t)sh * pw) w = (int)((int64_t)sh * pw / ph); else h = (int)((int64_t)sw * ph / pw);
 	int x = (sw - w) / 2, y = (sh - h) / 2;
+	// in battles the picture stays out of the button columns at the sides
+	int rl = 0, rr = 0;
+	if (!rt::shellActive()) hud::reserves(sw, sh, rl, rr);
+	if (x < rl || x + w > sw - rr)
+	{
+		int aw = sw - rl - rr;
+		w = std::min(aw, (int)((int64_t)sh * pw / ph)); h = (int)((int64_t)w * ph / pw);
+		x = rl + (aw - w) / 2; y = (sh - h) / 2;
+	}
 	gfx::setViewport(x, y, w, h);
 	input::setScreen(sw, sh);
 	input::setView(x, y, w, h, pw, ph);
@@ -337,7 +347,9 @@ void fitResolution(const std::string& dir)
 	}
 	auto val = [&](int i) { return i < 0 ? 0 : atoi(ls[i].substr(ls[i].find('=') + 1).c_str()); };
 	int ow = val(kw), oh = val(kh);
-	if (!(ow == 0 && oh == 0) && !(ow == 640 && oh == 480)) return;   // the player chose a resolution: keep it
+	// (always: the Options list cannot offer this mode, and 4:3 sizes leave black bars; RA2_KEEPRES in the game folder keeps the INI)
+	if (ow == (int)w && oh == (int)h) return;
+	if (exists(dir + "/RA2_KEEPRES")) return;
 	std::string W = "ScreenWidth=" + std::to_string(w) + "\r\n", H = "ScreenHeight=" + std::to_string(h) + "\r\n";
 	if (sec < 0) { ls.push_back("\r\n[Video]\r\n"); ls.push_back(W); ls.push_back(H); }
 	else
@@ -487,7 +499,7 @@ void android_main(android_app* app)
 			if (src) src->process(app, src);
 			timeout = 0;
 		}
-		if (!started && window && !picking && tick % 10 == 0)
+		if (!started && !choosingLang && window && !picking && tick % 10 == 0)
 		{
 			if (!hasAllFilesAccess(app))
 			{
@@ -512,7 +524,32 @@ void android_main(android_app* app)
 		if (gameShown())
 		{
 			layout();
-			gfx::drawOverlayAndPresent();
+			input::dragTick();
+			static std::vector<gfx::Rect> hudRects;
+			hudRects.clear();
+			if (!rt::shellActive())
+			{
+				// the on-screen buttons as in RA3 Native: the keyboard button and the side panels (translucent fills, letters
+				// nearly opaque; opaque while the button editor is open)
+				bool opaque = hud::editingNow();
+				auto rect = [&](int x, int y, int w, int h, float r, float g, float b) {
+					float lum = 0.3f * r + 0.59f * g + 0.11f * b;
+					float a = opaque ? 1.f : (lum < 0.2f ? 0.3f : lum < 0.6f ? 0.6f : 0.9f);
+					hudRects.push_back({x, y, w, h, r, g, b, a});
+				};
+				int kx, ky, kw, kh;
+				input::kbButtonRect(kx, ky, kw, kh);
+				rect(kx, ky, kw, 2, 0.75f, 0.75f, 0.78f); rect(kx, ky + kh - 2, kw, 2, 0.75f, 0.75f, 0.78f);
+				rect(kx, ky + 2, 2, kh - 4, 0.75f, 0.75f, 0.78f); rect(kx + kw - 2, ky + 2, 2, kh - 4, 0.75f, 0.75f, 0.78f);
+				rect(kx + 2, ky + 2, kw - 4, kh - 4, 0.12f, 0.12f, 0.14f);
+				int pad = kh / 8, rows = 3, cols = 7, cw = (kw - 4 - pad * 2) / cols, rh = (kh - 4 - pad * 2) / rows;
+				for (int r = 0; r < rows; r++)
+					for (int cc = 0; cc < cols; cc++)
+						if (!(r == 2 && cc > 0 && cc < cols - 1) || cc == 3) rect(kx + 2 + pad + cc * cw + 1, ky + 2 + pad + r * rh + 1, (r == 2 && cc == 3 ? cw * 3 : cw) - 2, rh - 2, 0.85f, 0.85f, 0.88f);
+				hud::draw(rect);
+			}
+			if (input::takeKeyboardToggle()) toggleKeyboard(gApp);
+			gfx::drawOverlayAndPresent(false, &hudRects);
 		}
 		else if (dirty.exchange(false))
 		{

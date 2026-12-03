@@ -2,6 +2,7 @@
 // picture here, and the platform thread (android_main) shows it, letterboxed, with GL. On other builds: stubs.
 #pragma once
 #include <cstdint>
+#include <vector>
 
 namespace gfx
 {
@@ -13,8 +14,10 @@ int height();
 void postOverlay(const uint32_t* rgba, int w, int h);   // the game picture or the shell's console (any thread)
 bool picture(int& w, int& h);               // size of the last posted picture
 void setViewport(int x, int y, int w, int h);   // where the picture goes on the screen (0 size: whole screen)
-// platform thread: shows the latest picture; returns false when nothing new was posted and force is off
-bool drawOverlayAndPresent(bool force = false);
+struct Rect { int x, y, w, h; float r, g, b, a; };   // screen pixels, top-left origin
+// platform thread: shows the latest picture with the on-screen buttons on top; returns false when nothing new was posted
+// and force is off
+bool drawOverlayAndPresent(bool force = false, const std::vector<Rect>* hud = nullptr);
 #else
 inline void setWindow(void*) {}
 inline bool ready() { return false; }
@@ -23,6 +26,7 @@ inline int height() { return 0; }
 inline void postOverlay(const uint32_t*, int, int) {}
 inline bool picture(int&, int&) { return false; }
 inline void setViewport(int, int, int, int) {}
-inline bool drawOverlayAndPresent(bool = false) { return false; }
+struct Rect { int x, y, w, h; float r, g, b, a; };
+inline bool drawOverlayAndPresent(bool = false, const std::vector<Rect>* = nullptr) { return false; }
 #endif
 }
