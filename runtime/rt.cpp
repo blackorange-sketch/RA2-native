@@ -408,10 +408,19 @@ std::string hostPath(const std::string& win)
 	if (p.size() >= 2 && p[1] == ':') p = p.substr(2);
 	while (!p.empty() && p[0] == '/') p.erase(0, 1);
 	while (p.rfind("./", 0) == 0) p.erase(0, 2);
-	if (!absolute) return resolveCI(config.gameRoot, p);   // relative paths resolve against the game folder
+	// files of the game folder: a chosen language pack (config.langDir) replaces the ones it has
+	auto inGame = [](const std::string& rel) {
+		if (!config.langDir.empty() && !rel.empty())
+		{
+			std::string l = resolveCI(config.langDir, rel);
+			if (existsCached(l)) return l;
+		}
+		return resolveCI(config.gameRoot, rel);
+	};
+	if (!absolute) return inGame(p);   // relative paths resolve against the game folder
 	static const std::string game = "westwood/ra2";
 	std::string lp = lowerStr(p);
-	if (lp == game || lp.rfind(game + "/", 0) == 0) return resolveCI(config.gameRoot, p.size() > game.size() + 1 ? p.substr(game.size() + 1) : "");
+	if (lp == game || lp.rfind(game + "/", 0) == 0) return inGame(p.size() > game.size() + 1 ? p.substr(game.size() + 1) : "");
 	return resolveCI(config.dataRoot, p);
 }
 }

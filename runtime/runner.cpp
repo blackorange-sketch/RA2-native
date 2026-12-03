@@ -13,6 +13,7 @@ int main(int argc, char** argv)
 	if (argc > 2) rt::config.gameRoot = argv[2];
 	if (argc > 3) rt::config.dataRoot = argv[3];
 	if (const char* lf = getenv("RA3_LOG")) rt::config.logFile = lf;
+	if (const char* ld = getenv("RA2_LANG")) rt::config.langDir = ld;   // a language pack folder
 
 	if (const char* w = getenv("RA3_WATCHDOG"))
 	{

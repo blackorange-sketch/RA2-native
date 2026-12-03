@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -121,6 +122,26 @@ void startPicking()
 	rebuildPick();
 }
 
+// ---- language packs: <game folder>/Languages/<name>/ with the files that replace the original ones (language.mix,
+// langmd.mix, audio...). Chosen at every start (the last choice preselected, taken after a few seconds).
+bool choosingLang = false;
+std::string pendingGame, langFile;
+std::vector<std::string> langs;   // [0] = the original
+int langSel = 0;
+int64_t langUntil = 0;
+int64_t nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+std::string langRoot(const std::string& gameDir)
+{
+	if (DIR* d = opendir(gameDir.c_str()))
+	{
+		while (auto* e = readdir(d))
+			if (lower(e->d_name) == "languages") { std::string r = gameDir + "/" + e->d_name; closedir(d); return r; }
+		closedir(d);
+	}
+	return "";
+}
+
 // ---- JNI: soft keyboard (MainActivity's invisible EditText) and the storage permission
 void jniChar(JNIEnv*, jclass, jint cu) { input::onChar((unsigned)cu); }
 void jniKey(JNIEnv*, jclass, jint k, jboolean down) { input::onKey(down, k, 0); }
@@ -185,7 +206,7 @@ void drawConsole()
 	if (W <= 0 || H <= 0) return;
 	static std::vector<uint32_t> px;
 	px.assign((size_t)W * H, 0xff181410);   // (RGBA in memory: dark blue-grey)
-	const int scale = picking ? 3 : (W >= 1600 ? 2 : 1), cw = 8 * scale, ch = 16 * scale;
+	const int scale = picking || choosingLang ? 3 : (W >= 1600 ? 2 : 1), cw = 8 * scale, ch = 16 * scale;
 	pickCh = ch;
 	int cols = W / cw - 1, rows = H / ch - 2;
 	auto text = [&](int row, const std::string& s, uint32_t color) {
@@ -204,7 +225,13 @@ void drawConsole()
 							}
 		}
 	};
-	if (picking)
+	if (choosingLang)
+	{
+		int left = (int)std::max<int64_t>(0, (langUntil - nowMs() + 999) / 1000);
+		text(0, "Language (tap one; " + std::to_string(left) + " s):", 0xffffd47f);
+		for (int i = 0; i < (int)langs.size() && i < rows - 1; i++) text(i + 1, (i == langSel ? "> " : "  ") + langs[i], i == langSel ? 0xff80ff80 : 0xffd8d8d8);
+	}
+	else if (picking)
 	{
 		text(0, "Game folder (with gamemd.exe): " + pickDir, 0xffffd47f);
 		for (int r = 0; r < rows - 1; r++)
@@ -241,7 +268,44 @@ void layout()
 	input::setView(x, y, w, h, pw, ph);
 }
 
+void launchGame(const std::string& game);
+
+// before starting: offer the language packs, if the game folder has any
 void startGame(const std::string& game)
+{
+	std::string root = langRoot(game.substr(0, game.rfind('/')));
+	langs = {"English (original)"};
+	if (!root.empty())
+		if (DIR* d = opendir(root.c_str()))
+		{
+			while (auto* e = readdir(d))
+				if (e->d_name[0] != '.' && e->d_type == DT_DIR) langs.push_back(e->d_name);
+			closedir(d);
+		}
+	if (langs.size() == 1) { launchGame(game); return; }
+	std::sort(langs.begin() + 1, langs.end());
+	std::string saved;
+	if (FILE* f = fopen(langFile.c_str(), "r")) { char buf[256] = {}; if (fgets(buf, sizeof buf, f)) saved = buf; fclose(f); }
+	langSel = 0;
+	for (size_t i = 1; i < langs.size(); i++) if (langs[i] == saved) langSel = (int)i;
+	pendingGame = game;
+	choosingLang = true;
+	langUntil = nowMs() + 5000;
+	dirty = true;
+}
+
+void chooseLang(int i)
+{
+	choosingLang = false;
+	langSel = i;
+	if (FILE* f = fopen(langFile.c_str(), "w")) { fputs(i ? langs[i].c_str() : "", f); fclose(f); }
+	if (i) rt::config.langDir = langRoot(pendingGame.substr(0, pendingGame.rfind('/'))) + "/" + langs[i];
+	rt::log("language: %s", langs[i].c_str());
+	dirty = true;
+	launchGame(pendingGame);
+}
+
+void launchGame(const std::string& game)
 {
 	rt::config.gameRoot = game.substr(0, game.rfind('/'));
 	pushLine("game: " + game);
@@ -253,7 +317,7 @@ void startGame(const std::string& game)
 	}, 256u << 20);
 }
 
-bool gameShown() { return started && !fatal && !picking; }
+bool gameShown() { return started && !fatal && !picking && !choosingLang; }
 
 float downY = 0, lastY = 0;
 bool dragged = false;
@@ -309,9 +373,14 @@ int32_t onInput(android_app*, AInputEvent* ev)
 			dirty = true;
 		}
 	}
+	else if (act == AMOTION_EVENT_ACTION_UP && !dragged && choosingLang)
+	{
+		int line = (int)(y / pickCh) - 2;   // row 0 is the header (rows start one line down)
+		if (line >= 0 && line < (int)langs.size()) chooseLang(line);
+	}
 	else if (act == AMOTION_EVENT_ACTION_UP && !dragged)
 	{
-		int line = (int)(y / pickCh) - 1;   // line 0 is the header
+		int line = (int)(y / pickCh) - 2;   // text row 0 (the header) is drawn one line down
 		if (!picking) { if (line < 0) startPicking(); }
 		else if (line >= 0)
 		{
@@ -354,6 +423,7 @@ void android_main(android_app* app)
 	ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
 	std::string data = app->activity->internalDataPath ? app->activity->internalDataPath : "/data/local/tmp";
 	savedFile = data + "/gamepath.txt";
+	langFile = data + "/language.txt";
 	rt::logHook = logSink;
 	rt::config.dataRoot = data;
 	rt::config.logFile = "/sdcard/ra2_native.log";
@@ -392,6 +462,7 @@ void android_main(android_app* app)
 			}
 		}
 		tick++;
+		if (choosingLang) { if (nowMs() >= langUntil) chooseLang(langSel); else dirty = true; }
 		if (!window) continue;
 		if (gameShown())
 		{
