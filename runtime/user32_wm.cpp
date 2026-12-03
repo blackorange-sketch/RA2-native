@@ -17,6 +17,7 @@
 
 #include "input.h"
 #include "rt.h"
+#include "ddraw.h"
 
 using namespace rt;
 
@@ -90,7 +91,8 @@ void origin(uint32_t h, int& x, int& y)
 	x = y = 0;
 	for (Win* w = get(h); w && w->hwnd != kMain && (w->style & WS_CHILD || w->parent); w = get(w->parent)) { x += w->x; y += w->y; }
 }
-void mainSize(int& w, int& h) { input::backSize(w, h); if (!w) { w = 800; h = 600; } }
+// the main window covers the display mode the game set (the touch layer may still be showing the previous picture)
+void mainSize(int& w, int& h) { ddraw::mode(w, h); }
 
 uint32_t send(CPU* c, uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp)
 {

@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 
 #include "rt.h"
+#include "ddraw.h"
 #include "input.h"
 #include "cursor.h"
 
@@ -353,7 +354,7 @@ IMP_ID(G, "GetTextMetricsA", GetTextMetricsA, 8)
 IMP_ID(G, "TextOutA", TextOutA, 20) { FIRST(10, "TextOutA(%d,%d '%s') not drawn", (int)ARG(1), (int)ARG(2), gstrn(ARG(3), ARG(4)).c_str()); SET(1); }
 IMP_ID(G, "GetDeviceCaps", GetDeviceCaps, 8)
 {
-	int w, h; input::backSize(w, h);
+	int w, h; ddraw::mode(w, h);
 	switch (ARG(1))
 	{
 	case 8: SET(w ? w : 800); break;    // HORZRES

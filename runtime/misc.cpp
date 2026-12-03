@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "rt.h"
+#include "ddraw.h"
 #include "input.h"
 #include "cursor.h"
 
@@ -190,7 +191,7 @@ IMP_ID(U, "IsIconic", IsIconic, 4) { SET(rt::background() ? 1 : 0); }
 IMP_ID(U, "IsWindowUnicode", IsWindowUnicode, 4) { SET(1); }
 IMP_ID(U, "DefWindowProcW", DefWindowProcW, 16) { SET(0); }
 IMP_ID(U, "AdjustWindowRect", AdjustWindowRect, 12) { SET(1); }
-IMP_ID(U, "GetSystemMetrics", GetSystemMetrics, 4) { uint32_t i = ARG(0); int w, h; input::backSize(w, h); if (!w) { w = 800; h = 600; }
+IMP_ID(U, "GetSystemMetrics", GetSystemMetrics, 4) { uint32_t i = ARG(0); int w, h; ddraw::mode(w, h);
 	// the "desktop" is always as big as the game surface; a mouse with two buttons is present
 	SET(i == 0 || i == 16 || i == 78 ? w : i == 1 || i == 17 || i == 79 ? h : i == 80 ? 1 : i == 19 ? 1 : i == 43 ? 2 : 0); }
 IMP_ID(U, "SetCursor", SetCursor, 4) { SET(cursor::set(ARG(0))); }

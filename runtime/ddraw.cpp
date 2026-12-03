@@ -69,6 +69,7 @@ uint32_t vtables[KCount] = {};
 std::vector<std::pair<Kind, int>> methodIds;
 Obj* primary = nullptr;
 uint32_t modeW = 640, modeH = 480, modeBpp = 16;
+bool modeSet = false;
 const auto kT0 = std::chrono::steady_clock::now();
 
 void dispatch(CPU* c);
@@ -265,7 +266,7 @@ void dispatch(CPU* c)
 		if (is("SetCooperativeLevel") || is("Compact") || is("RestoreDisplayMode") || is("FlipToGDISurface") || is("Initialize")) { SET(DD_OK); return; }
 		if (is("SetDisplayMode"))
 		{
-			modeW = ARG(1); modeH = ARG(2); modeBpp = ARG(3);
+			modeW = ARG(1); modeH = ARG(2); modeBpp = ARG(3); modeSet = true;
 			log("ddraw: SetDisplayMode %ux%u %u bpp", modeW, modeH, modeBpp);
 			input::setBackSize((int)modeW, (int)modeH);
 			SET(modeBpp == 16 ? DD_OK : DDERR_UNSUPPORTED);
@@ -485,3 +486,5 @@ IMP_ID(DD, "DirectDrawEnumerateA", DirectDrawEnumerateA, 8)
 	callGuestRet(c, ARG(0), {0u, desc, drv, ARG(1)}, 16);
 	SET(DD_OK);
 }
+
+void ddraw::mode(int& w, int& h) { w = (int)modeW; h = (int)modeH; if (!modeSet) { w = 800; h = 600; } }
