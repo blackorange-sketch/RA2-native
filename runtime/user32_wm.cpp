@@ -414,8 +414,34 @@ Kind kindOf(const std::string& cls)
 	return KOther;
 }
 
+// A window that goes away (destroyed or hidden) uncovers what was below it: as on Windows, the windows it overlapped
+// get repainted (the game's menus redraw themselves only on WM_PAINT; without this the screen kept showing the
+// closed save dialog over the in-game menu)
+void uncover(uint32_t gone)
+{
+	int gx, gy;
+	Win* g = get(gone);
+	if (!g || !g->visible()) return;
+	origin(gone, gx, gy);
+	int gr = gx + g->w, gb = gy + g->h;
+	std::vector<uint32_t> st = {kMain};
+	while (!st.empty())
+	{
+		uint32_t h = st.back(); st.pop_back();
+		if (h == gone) continue;
+		Win* w = get(h);
+		if (!w || w->destroyed || !w->visible()) continue;
+		int x, y; origin(h, x, y);
+		int ww = h == kMain ? 0 : w->w, wh = h == kMain ? 0 : w->h;
+		if (h == kMain) mainSize(ww, wh);
+		if (x < gr && y < gb && x + ww > gx && y + wh > gy) w->invalid = true;
+		for (uint32_t k : w->children) st.push_back(k);
+	}
+}
+
 void destroy(CPU* c, uint32_t h)
 {
+	{ std::lock_guard<std::recursive_mutex> l(mu); Win* w = get(h); if (w && w->parent && !(get(w->parent) && get(w->parent)->destroyed)) uncover(h); }
 	std::vector<uint32_t> kids;
 	{
 		std::lock_guard<std::recursive_mutex> l(mu);
@@ -782,6 +808,7 @@ IMP_ID(U, "ShowWindow", ShowWindow, 8)
 	Win* w = get(ARG(0));
 	if (!w) { SET(0); return; }
 	bool was = w->visible();
+	if (was && !ARG(1)) uncover(ARG(0));
 	if (ARG(1)) w->style |= WS_VISIBLE; else w->style &= ~WS_VISIBLE;
 	w->invalid = true;
 	SET(was);
@@ -821,7 +848,7 @@ IMP_ID(U, "SetWindowPos", SetWindowPos, 28)
 	if (Win* w = get(ARG(0)))
 	{
 		if (f & 0x40) w->style |= WS_VISIBLE;     // SWP_SHOWWINDOW
-		if (f & 0x80) w->style &= ~WS_VISIBLE;    // SWP_HIDEWINDOW
+		if (f & 0x80) { uncover(ARG(0)); w->style &= ~WS_VISIBLE; }   // SWP_HIDEWINDOW
 	}
 	SET(1);
 }

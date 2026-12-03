@@ -334,6 +334,8 @@ void dispatch(CPU* c)
 
 	if (kind == KSurface)
 	{
+		if (static const char* ts = getenv("RA2_TRACESURF"); ts && std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - kT0).count() >= atoi(ts))
+		{ static int n = 0; if (strcmp(name, "IsLost") && n++ < 300) log("surf %08x (caps %x %ux%u) %s from %08x", o->addr, o->caps, o->w, o->h, name, guest::load<uint32_t>(c->r[ESP])); }
 		if (is("Lock"))
 		{
 			if (const char* t = getenv("RA2_TRACELOCK"))
