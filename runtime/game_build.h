@@ -1,9 +1,21 @@
 #pragma once
-// The game build this library was recompiled from: gamemd.exe of Yuri's Revenge 1.001 (Steam / EA release).
+// The game build a library is recompiled from. The same runtime serves both games of the Ultimate Collection: built
+// with RA2_CLASSIC it runs Red Alert 2 1.006 (game.exe), otherwise Yuri's Revenge 1.001 (gamemd.exe).
 // Addresses the runtime touches directly go here.
 #include <cstdint>
 
 namespace gb {
+#ifdef RA2_CLASSIC
+constexpr const char* kExe = "game.exe";
+constexpr const char* kVer = "1.006";
+constexpr const char* kTitle = "Red Alert 2";
+constexpr const char* kIni = "ra2.ini";            // its settings file (lower case: matched case-insensitively)
+constexpr uint32_t kLogFn = 0x004068f0;            // the game's debug log (printf-style)
+#else
 constexpr const char* kExe = "gamemd.exe";
 constexpr const char* kVer = "1.001";
+constexpr const char* kTitle = "Yuri's Revenge";
+constexpr const char* kIni = "ra2md.ini";
+constexpr uint32_t kLogFn = 0x004068e0;
+#endif
 }

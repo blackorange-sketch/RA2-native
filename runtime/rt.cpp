@@ -526,7 +526,7 @@ namespace rt { bool verbose() { static bool v = getenv("RA2_VERBOSE") || access(
 bool ra3_gate(CPU*, uint32_t) { return false; }
 void ra3_hook_after(CPU* c, uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t ecx)
 {
-	if (fn == 0x004068e0)   // the game's debug log (printf-style, cdecl): its arguments are still on the stack
+	if (fn == gb::kLogFn)   // the game's debug log (printf-style, cdecl): its arguments are still on the stack
 	{
 		rt::ArgReader ap{c->r[ESP] + 4};
 		std::string s = rt::formatA(rt::gstr(a0), ap);

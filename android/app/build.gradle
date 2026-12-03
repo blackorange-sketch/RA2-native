@@ -13,6 +13,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments "-DCMAKE_BUILD_TYPE=Release", "-DLIFTED_DIR=" + (project.findProperty('liftedDir') ?: ''),
+                          "-DLIFTED_RA2_DIR=" + (project.findProperty('liftedRa2Dir') ?: ''),
                           "-DFFMPEG_DIR=" + (project.findProperty('ffmpegDir') ?: ''),
                           *(project.hasProperty('useCcache') ? ["-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "-DCMAKE_C_COMPILER_LAUNCHER=ccache"] : [])
                 cppFlags '-std=c++17'
@@ -34,6 +35,10 @@ android {
             keyAlias 'ra2native'
             keyPassword 'ra2native'
         }
+    }
+    packaging {
+        // the native libraries are compressed in the APK (about half the download; Android unpacks them on install)
+        jniLibs { useLegacyPackaging true }
     }
     buildTypes {
         debug { debuggable true; signingConfig signingConfigs.main }

@@ -160,7 +160,13 @@ void registerNatives(android_app* app)
 	app->activity->vm->AttachCurrentThread(&env, nullptr);
 	jclass cls = env->GetObjectClass(app->activity->clazz);
 	static const JNINativeMethod m[] = {{"nativeChar", "(I)V", (void*)jniChar}, {"nativeKey", "(IZ)V", (void*)jniKey}};
-	if (env->RegisterNatives(cls, m, 2) != 0) { env->ExceptionClear(); rt::log("keyboard: RegisterNatives failed"); }
+	// (Ra2Activity inherits the native methods from MainActivity: register them where they are declared)
+	if (env->RegisterNatives(cls, m, 2) != 0)
+	{
+		env->ExceptionClear();
+		jclass sup = env->GetSuperclass(cls);
+		if (!sup || env->RegisterNatives(sup, m, 2) != 0) { env->ExceptionClear(); rt::log("keyboard: RegisterNatives failed"); }
+	}
 	app->activity->vm->DetachCurrentThread();
 }
 
@@ -236,7 +242,7 @@ void drawConsole()
 	if (choosingLang)
 	{
 		int left = (int)std::max<int64_t>(0, (langUntil - nowMs() + 999) / 1000);
-		text(0, setupTouched ? "RA2 Native - tap a line to change it" : "RA2 Native - starting in " + std::to_string(left) + " s (tap a line to change it)", 0xffffd47f);
+		text(0, setupTouched ? std::string(gb::kTitle) + " - tap a line to change it" : std::string(gb::kTitle) + " - starting in " + std::to_string(left) + " s (tap a line to change it)", 0xffffd47f);
 		for (int i = 0; i < (int)setupRows.size(); i++)
 		{
 			std::string t;
@@ -252,7 +258,7 @@ void drawConsole()
 	}
 	else if (picking)
 	{
-		text(0, "Game folder (with gamemd.exe): " + pickDir, 0xffffd47f);
+		text(0, std::string("Game folder (with ") + gb::kExe + "): " + pickDir, 0xffffd47f);
 		for (int r = 0; r < rows - 1; r++)
 		{
 			int i = pickScroll + r;
@@ -262,7 +268,7 @@ void drawConsole()
 	}
 	else
 	{
-		text(0, "RA2 Native - tap here to choose the game folder", 0xffffd47f);
+		text(0, std::string(gb::kTitle) + " - tap here to choose the game folder", 0xffffd47f);
 		std::lock_guard<std::mutex> l(lineMu);
 		int n = (int)lines.size(), first = std::max(0, n - (rows - 1));
 		for (int i = first; i < n; i++)
@@ -359,10 +365,10 @@ void fitResolution(const std::string& dir)
 	std::string path;
 	if (DIR* d = opendir(dir.c_str()))
 	{
-		while (auto* e = readdir(d)) if (lower(e->d_name) == "ra2md.ini") path = dir + "/" + e->d_name;
+		while (auto* e = readdir(d)) if (lower(e->d_name) == gb::kIni) path = dir + "/" + e->d_name;
 		closedir(d);
 	}
-	if (path.empty()) path = dir + "/RA2MD.INI";
+	if (path.empty()) { std::string up = gb::kIni; for (auto& ch : up) ch = (char)toupper((unsigned char)ch); path = dir + "/" + up; }
 	std::vector<std::string> ls;
 	if (FILE* f = fopen(path.c_str(), "r")) { char buf[2048]; while (fgets(buf, sizeof buf, f)) ls.push_back(buf); fclose(f); }
 	int sec = -1, kw = -1, kh = -1;
@@ -519,12 +525,15 @@ void android_main(android_app* app)
 	app->onInputEvent = onInput;
 	ANativeActivity_setWindowFlags(app->activity, AWINDOW_FLAG_KEEP_SCREEN_ON, 0);
 	std::string data = app->activity->internalDataPath ? app->activity->internalDataPath : "/data/local/tmp";
-	savedFile = data + "/gamepath.txt";
-	langFile = data + "/language.txt";
-	settingsFile = data + "/settings.txt";
+	// (per game: both share the app's data folder)
+	std::string tag = gb::kExe;
+	tag = tag.substr(0, tag.find('.'));
+	savedFile = data + "/gamepath_" + tag + ".txt";
+	langFile = data + "/language_" + tag + ".txt";
+	settingsFile = data + "/settings_" + tag + ".txt";
 	rt::logHook = logSink;
 	rt::config.dataRoot = data;
-	rt::config.logFile = "/sdcard/ra2_native.log";
+	rt::config.logFile = std::string("/sdcard/ra2_native") + (strcmp(gb::kExe, "game.exe") == 0 ? "_ra2" : "") + ".log";
 	unlink(rt::config.logFile.c_str());
 	bool asked = false;
 	int tick = 0;
@@ -553,7 +562,7 @@ void android_main(android_app* app)
 				if (game.empty() || !exists(game)) game = findGame();
 				if (game.empty())
 				{
-					pushLine("gamemd.exe not found: copy the game folder (Red Alert 2 / Yuri's Revenge with its .mix files) to the phone and pick it.");
+					pushLine(std::string(gb::kExe) + " not found: copy the game folder (Red Alert 2 / Yuri's Revenge with its .mix files) to the phone and pick it.");
 					startPicking();
 				}
 				else startGame(game);
