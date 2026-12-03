@@ -53,10 +53,10 @@ jobs:
           # Yuri's Revenge (gamemd.exe); RA3_HOOKS = the game's debug log, printed as "game: ..." lines
           ./analyze game/gamemd.exe game/yr | head -3
           mkdir -p lifted lifted_ra2
-          RA3_HOOKS=4068e0 ./lift_pe game/gamemd.exe game/yr.functions.txt --emit-dir lifted 64 | grep -E "^functions" | head -3
+          RA3_HOOKS=4068e0 RA3_GATES=7209d0:0 ./lift_pe game/gamemd.exe game/yr.functions.txt --emit-dir lifted 64 | grep -E "^functions" | head -3
           # Red Alert 2 (game.exe)
           ./analyze game/game.exe game/ra2 | head -3
-          RA3_HOOKS=4068f0 ./lift_pe game/game.exe game/ra2.functions.txt --emit-dir lifted_ra2 64 | grep -E "^functions" | head -3
+          RA3_HOOKS=4068f0 RA3_GATES=6e7cd0:0 ./lift_pe game/game.exe game/ra2.functions.txt --emit-dir lifted_ra2 64 | grep -E "^functions" | head -3
           ls lifted | wc -l; ls lifted_ra2 | wc -l
 
       # FFmpeg with only the Bink demuxer and decoders, for Android arm64 (cached: it changes only with the script)

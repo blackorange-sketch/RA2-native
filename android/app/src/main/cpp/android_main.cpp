@@ -541,8 +541,12 @@ void android_main(android_app* app)
 	settingsFile = data + "/settings_" + tag + ".txt";
 	rt::logHook = logSink;
 	rt::config.dataRoot = data;
-	rt::config.logFile = std::string("/sdcard/ra2_native") + (strcmp(gb::kExe, "game.exe") == 0 ? "_ra2" : "") + ".log";
-	unlink(rt::config.logFile.c_str());
+	// the log file can be switched off in the launcher (logging.txt = 0); the on-screen console keeps working
+	std::string logPath = std::string("/sdcard/ra2_native") + (strcmp(gb::kExe, "game.exe") == 0 ? "_ra2" : "") + ".log";
+	bool logOn = true;
+	if (FILE* f = fopen((data + "/logging.txt").c_str(), "r")) { logOn = fgetc(f) != '0'; fclose(f); }
+	unlink(logPath.c_str());
+	rt::config.logFile = logOn ? logPath : "";
 	bool asked = false;
 	int tick = 0;
 

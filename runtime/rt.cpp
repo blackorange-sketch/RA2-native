@@ -542,7 +542,14 @@ std::string commandLine()
 }
 namespace rt { bool verbose() { static bool v = getenv("RA2_VERBOSE") || access("/sdcard/ra2_verbose", F_OK) == 0; return v; } }
 // Gates and hooks the lifter can insert (tools/lift: RA3_GATES / RA3_HOOKS): none are used for RA2 yet.
-bool ra3_gate(CPU*, uint32_t) { return false; }
+// RA3_GATES (the lifter's call gates; CI lifts ThemeClass::AI as one):
+// while the game holds all sound for a radar video, the song only looks stopped, and ThemeClass::AI kept starting
+// the next song every frame (each start failing while the sound is held): it waits until the sound is back.
+bool ra3_gate(CPU*, uint32_t fn)
+{
+	if (fn == gb::kThemeAI) return guest::load<uint8_t>(gb::kSoundPaused) != 0;
+	return false;
+}
 void ra3_hook_after(CPU* c, uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t ecx)
 {
 	if (fn == gb::kLogFn)   // the game's debug log (printf-style, cdecl): its arguments are still on the stack
