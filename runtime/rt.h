@@ -23,7 +23,8 @@ struct Config
 	std::string gameRoot = "/sdcard/RA3";   // host directory holding the game (what the guest sees as C:\RA3)
 	std::string dataRoot = "/tmp/ra3-data";  // writable area for everything else (saves, options, logs)
 	std::string logFile;
-	std::string langDir;                     // a language pack folder: its files replace the game folder's (language.mix...)
+	std::string langDir;
+	uint32_t wideW = 0, wideH = 0;           // a game resolution shaped like the phone's screen (offered first)                     // a language pack folder: its files replace the game folder's (language.mix...)
 	// launcher settings (<app data>/launcher.cfg); the /sdcard flag files still override them
 	std::string language = "russian";   // RA3_<language>_1.12.SkuDef
 	std::string renderer = "opengl";     // launcher: "opengl" or "vulkan" (experimental)

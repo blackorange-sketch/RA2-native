@@ -305,9 +305,54 @@ void chooseLang(int i)
 	launchGame(pendingGame);
 }
 
+// The game's resolution in RA2MD.INI: left at the original 640x480 (or missing), it becomes a mode shaped like the
+// phone's screen, 600 pixels high (the battlefield fills the screen; menus stay 800x600).
+void fitResolution(const std::string& dir)
+{
+	int sw = gfx::width(), sh = gfx::height();
+	if (sw <= 0 || sh <= 0) return;
+	if (sw < sh) std::swap(sw, sh);
+	uint32_t h = 600, w = (uint32_t)((int64_t)h * sw / sh) & ~7u;
+	if (w < 800) w = 800;
+	rt::config.wideW = w; rt::config.wideH = h;
+	std::string path;
+	if (DIR* d = opendir(dir.c_str()))
+	{
+		while (auto* e = readdir(d)) if (lower(e->d_name) == "ra2md.ini") path = dir + "/" + e->d_name;
+		closedir(d);
+	}
+	if (path.empty()) path = dir + "/RA2MD.INI";
+	std::vector<std::string> ls;
+	if (FILE* f = fopen(path.c_str(), "r")) { char buf[2048]; while (fgets(buf, sizeof buf, f)) ls.push_back(buf); fclose(f); }
+	int sec = -1, kw = -1, kh = -1;
+	std::string cur;
+	for (int i = 0; i < (int)ls.size(); i++)
+	{
+		std::string t = lower(ls[i]);
+		while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) t.pop_back();
+		if (!t.empty() && t[0] == '[') { cur = t; if (t == "[video]") sec = i; continue; }
+		if (cur != "[video]") continue;
+		if (t.rfind("screenwidth=", 0) == 0) kw = i;
+		if (t.rfind("screenheight=", 0) == 0) kh = i;
+	}
+	auto val = [&](int i) { return i < 0 ? 0 : atoi(ls[i].substr(ls[i].find('=') + 1).c_str()); };
+	int ow = val(kw), oh = val(kh);
+	if (!(ow == 0 && oh == 0) && !(ow == 640 && oh == 480)) return;   // the player chose a resolution: keep it
+	std::string W = "ScreenWidth=" + std::to_string(w) + "\r\n", H = "ScreenHeight=" + std::to_string(h) + "\r\n";
+	if (sec < 0) { ls.push_back("\r\n[Video]\r\n"); ls.push_back(W); ls.push_back(H); }
+	else
+	{
+		if (kw >= 0) ls[kw] = W; else ls.insert(ls.begin() + sec + 1, W);
+		if (kh >= 0) ls[kh + (kw < 0 && kh > sec ? 1 : 0)] = H; else ls.insert(ls.begin() + sec + 1, H);
+	}
+	if (FILE* f = fopen(path.c_str(), "w")) { for (auto& l : ls) fputs(l.c_str(), f); fclose(f); }
+	rt::log("resolution: %ux%u (screen %dx%d)", w, h, sw, sh);
+}
+
 void launchGame(const std::string& game)
 {
 	rt::config.gameRoot = game.substr(0, game.rfind('/'));
+	fitResolution(rt::config.gameRoot);
 	pushLine("game: " + game);
 	started = true;
 	rt::spawnHostThread([game] {

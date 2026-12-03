@@ -275,10 +275,12 @@ void dispatch(CPU* c)
 		if (is("EnumDisplayModes"))
 		{
 			// (flags, desc filter, context, callback): 16-bit modes; the callback returns 0 to stop
-			static const uint32_t modes[][2] = {{640, 480}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 1024}, {1600, 720}, {1920, 1080}};
+			// (the screen-shaped mode the Android app picks comes first)
+			uint32_t modes[8][2] = {{rt::config.wideW, rt::config.wideH}, {640, 480}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 1024}, {1600, 720}, {1920, 1080}};
 			uint32_t d = gmalloc(108);
 			for (auto& m : modes)
 			{
+				if (!m[0] || !m[1]) continue;
 				Obj tmp; tmp.w = m[0]; tmp.h = m[1]; tmp.pitch = m[0] * 2;
 				guest::store<uint32_t>(d, 108);
 				putDesc(d, &tmp, false);
