@@ -9,7 +9,7 @@ namespace gfx
 #ifdef __ANDROID__
 void setWindow(void* aNativeWindow);        // platform thread: window created (non-null) or destroyed (null)
 bool ready();                               // a window surface exists
-void setFilter(int f);                      // upscaling: 0 smooth (bilinear), 1 sharp, 2 HQ (bicubic)
+void setFilter(int f);                      // upscaling: 0 smooth (bilinear), 1 sharp, 2 HQ (bicubic), 3 FSR 1
 int width();
 int height();
 void postOverlay(const uint32_t* rgba, int w, int h);   // the game picture or the shell's console (any thread)

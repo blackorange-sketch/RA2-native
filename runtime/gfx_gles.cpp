@@ -71,6 +71,58 @@ const char* kFs[3] = {
 	"  + texture(t, vec2(p0.x, p3.y)).rgb * w0.x * w3.y + texture(t, vec2(p12.x, p3.y)).rgb * w12.x * w3.y + texture(t, vec2(p3.x, p3.y)).rgb * w3.x * w3.y;\n"
 	" o = vec4(clamp(c, 0.0, 1.0), 1.0); }\n"};
 
+// 3 FSR 1 (AMD FidelityFX Super Resolution): EASU, edge-adaptive upscaling (12 taps, Lanczos-like kernel shaped along the
+//   local edge, clamped to the 2x2 neighbourhood), into an output-sized texture; then RCAS sharpening onto the screen.
+//   Written from the algorithm of AMD's ffx_fsr1.h (MIT).
+const char* kEasu =
+	"#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D t;\nuniform vec2 ts, os;\nout vec4 o;\n"
+	"ivec2 fp; ivec2 lim;\n"
+	"vec3 T(int x, int y){ return texelFetch(t, clamp(fp + ivec2(x, y), ivec2(0), lim), 0).rgb; }\n"
+	"float L(vec3 c){ return c.g + 0.5 * (c.r + c.b); }\n"
+	"void setf(inout vec2 dir, inout float len, float w, float a, float b, float c, float d, float e){\n"
+	" float lx = max(abs(d - c), abs(c - b)); float dx = d - b; dir.x += dx * w; lx = clamp(abs(dx) / max(lx, 1e-8), 0.0, 1.0); len += lx * lx * w;\n"
+	" float ly = max(abs(e - c), abs(c - a)); float dy = e - a; dir.y += dy * w; ly = clamp(abs(dy) / max(ly, 1e-8), 0.0, 1.0); len += ly * ly * w; }\n"
+	"void tap(inout vec3 ac, inout float aw, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c){\n"
+	" vec2 v = vec2(dot(off, dir), dot(off, vec2(-dir.y, dir.x))) * len2; float d2 = min(dot(v, v), clp);\n"
+	" float wB = 0.4 * d2 - 1.0; float wA = lob * d2 - 1.0; wB *= wB; wA *= wA; wB = 1.5625 * wB - 0.5625; float w = wB * wA; ac += c * w; aw += w; }\n"
+	"void main(){\n"
+	" vec2 pp = uv * ts - 0.5; vec2 f = floor(pp); pp -= f; fp = ivec2(f); lim = ivec2(ts) - 1;\n"
+	" vec3 b = T(0,-1), c = T(1,-1), e = T(-1,0), F = T(0,0), g = T(1,0), h = T(2,0), i = T(-1,1), j = T(0,1), k = T(1,1), l = T(2,1), n = T(0,2), O = T(1,2);\n"
+	" float bL = L(b), cL = L(c), eL = L(e), fL = L(F), gL = L(g), hL = L(h), iL = L(i), jL = L(j), kL = L(k), lL = L(l), nL = L(n), oL = L(O);\n"
+	" vec2 dir = vec2(0.0); float len = 0.0;\n"
+	" setf(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);\n"
+	" setf(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);\n"
+	" setf(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);\n"
+	" setf(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);\n"
+	" float dr = dot(dir, dir); bool zro = dr < 1.0 / 32768.0; dr = zro ? 1.0 : inversesqrt(dr); if (zro) dir.x = 1.0; dir *= dr;\n"
+	" len *= 0.5; len *= len;\n"
+	" float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));\n"
+	" vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);\n"
+	" float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len; float clp = 1.0 / lob;\n"
+	" vec3 ac = vec3(0.0); float aw = 0.0;\n"
+	" tap(ac, aw, vec2(0,-1) - pp, dir, len2, lob, clp, b); tap(ac, aw, vec2(1,-1) - pp, dir, len2, lob, clp, c);\n"
+	" tap(ac, aw, vec2(-1,0) - pp, dir, len2, lob, clp, e); tap(ac, aw, vec2(0,0) - pp, dir, len2, lob, clp, F);\n"
+	" tap(ac, aw, vec2(1,0) - pp, dir, len2, lob, clp, g); tap(ac, aw, vec2(2,0) - pp, dir, len2, lob, clp, h);\n"
+	" tap(ac, aw, vec2(-1,1) - pp, dir, len2, lob, clp, i); tap(ac, aw, vec2(0,1) - pp, dir, len2, lob, clp, j);\n"
+	" tap(ac, aw, vec2(1,1) - pp, dir, len2, lob, clp, k); tap(ac, aw, vec2(2,1) - pp, dir, len2, lob, clp, l);\n"
+	" tap(ac, aw, vec2(0,2) - pp, dir, len2, lob, clp, n); tap(ac, aw, vec2(1,2) - pp, dir, len2, lob, clp, O);\n"
+	" vec3 mn = min(min(F, g), min(j, k)), mx = max(max(F, g), max(j, k));\n"
+	" o = vec4(clamp(ac / aw, mn, mx), 1.0); }\n";
+// RCAS reads the EASU result (rendered with GL's bottom-up rows, hence the flip)
+const char* kRcas =
+	"#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D t;\nuniform vec2 ts, os;\nout vec4 o;\n"
+	"void main(){ ivec2 p = ivec2(vec2(uv.x, 1.0 - uv.y) * os); ivec2 lim = ivec2(os) - 1;\n"
+	" vec3 e = texelFetch(t, p, 0).rgb;\n"
+	" vec3 b = texelFetch(t, clamp(p + ivec2(0, 1), ivec2(0), lim), 0).rgb, h = texelFetch(t, clamp(p - ivec2(0, 1), ivec2(0), lim), 0).rgb;\n"
+	" vec3 d = texelFetch(t, clamp(p - ivec2(1, 0), ivec2(0), lim), 0).rgb, f = texelFetch(t, clamp(p + ivec2(1, 0), ivec2(0), lim), 0).rgb;\n"
+	" vec3 mn4 = min(min(b, d), min(f, h)), mx4 = max(max(b, d), max(f, h));\n"
+	" vec3 hitMin = mn4 / (4.0 * max(mx4, vec3(1e-5))); vec3 hitMax = (1.0 - mx4) / min(4.0 * mn4 - 4.0, vec3(-1e-5));\n"
+	" vec3 lr = max(-hitMin, hitMax); float lobe = max(-0.1875, min(max(lr.r, max(lr.g, lr.b)), 0.0)) * 0.87;\n"
+	" o = vec4((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0); }\n";
+GLuint easuProg = 0, rcasProg = 0, fbo = 0, fboTex = 0;
+GLint eTs = -1, eOs = -1, rOs = -1;
+int fboW = 0, fboH = 0;
+
 void initGL()
 {
 	if (prog) return;
@@ -89,6 +141,17 @@ void initGL()
 		uOs[i] = glGetUniformLocation(fprog[i], "os");
 	}
 	prog = fprog[0];
+	auto link = [&](const char* src, const char* what) {
+		GLuint f = compile(GL_FRAGMENT_SHADER, src), p = glCreateProgram();
+		glAttachShader(p, v); glAttachShader(p, f); glLinkProgram(p);
+		GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+		if (!ok) { char b[512] = {}; glGetProgramInfoLog(p, sizeof b, nullptr, b); rt::log("GL: %s did not link: %s", what, b); glDeleteProgram(p); return (GLuint)0; }
+		return p;
+	};
+	easuProg = link(kEasu, "FSR EASU");
+	rcasProg = link(kRcas, "FSR RCAS");
+	if (easuProg) { eTs = glGetUniformLocation(easuProg, "ts"); eOs = glGetUniformLocation(easuProg, "os"); }
+	if (rcasProg) rOs = glGetUniformLocation(rcasProg, "os");
 	const char* rfs = "#version 300 es\nprecision mediump float;\nuniform vec4 c;\nout vec4 o;\nvoid main(){ o = c; }\n";
 	GLuint rf = compile(GL_FRAGMENT_SHADER, rfs);
 	rprog = glCreateProgram();
@@ -144,7 +207,7 @@ void setWindow(void* w)
 }
 
 bool ready() { return surf != EGL_NO_SURFACE; }
-void setFilter(int f) { filterMode = f < 0 || f > 2 ? 1 : f; }
+void setFilter(int f) { filterMode = f < 0 || f > 3 ? 1 : f; }
 int width() { return surfW; }
 int height() { return surfH; }
 
@@ -185,8 +248,43 @@ bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glViewport(x, surfH - y - h, w, h);   // GL's origin is the bottom-left corner
+	// FSR: EASU into an output-sized texture, then RCAS onto the screen
+	bool fsr = filterMode == 3 && texW < surfW * 9 / 10 && easuProg && rcasProg;
+	if (fsr)
+	{
+		if (!fbo || fboW != w || fboH != h)
+		{
+			if (!fbo) { glGenFramebuffers(1, &fbo); glGenTextures(1, &fboTex); }
+			glBindTexture(GL_TEXTURE_2D, fboTex);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fboTex, 0);
+			if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { rt::log("GL: FSR framebuffer incomplete"); fsr = false; }
+			fboW = w; fboH = h;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+		glViewport(0, 0, w, h);
+		glUseProgram(easuProg);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, tex);
+		glUniform1i(glGetUniformLocation(easuProg, "t"), 0);
+		glUniform2f(eTs, (float)texW, (float)texH);
+		glUniform2f(eOs, (float)w, (float)h);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glViewport(x, surfH - y - h, w, h);
+		glUseProgram(rcasProg);
+		glBindTexture(GL_TEXTURE_2D, fboTex);
+		glUniform1i(glGetUniformLocation(rcasProg, "t"), 0);
+		glUniform2f(rOs, (float)w, (float)h);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glBindTexture(GL_TEXTURE_2D, tex);
+	}
 	// the console (a screen-sized picture) is shown as it is; the game's picture through the chosen filter
-	int fm = (texW >= surfW * 9 / 10) ? 0 : filterMode;
+	int fm = (texW >= surfW * 9 / 10) ? 0 : std::min(filterMode, 2);
+	if (!fsr) {
 	glUseProgram(fprog[fm]);
 	glActiveTexture(GL_TEXTURE0);
 	glUniform1i(glGetUniformLocation(fprog[fm], "t"), 0);
@@ -194,6 +292,7 @@ bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 	glUniform2f(uOs[fm], (float)w, (float)h);
 	glBindVertexArray(0);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
+	}
 	if (!lastHud.empty())
 	{
 		// the buttons: one full-viewport triangle per rectangle, blended (translucent fills)

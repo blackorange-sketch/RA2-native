@@ -44,7 +44,7 @@ public class LauncherActivity extends Activity {
     static final int[] ACCENT = {0xFFE53935, 0xFFB388FF};
     static final String[] RES = {"600", "720", "768", "900", "×2"};
     static final String[] RES_HINT = {"largest units", "", "", "smallest units", "half the screen, crispest"};
-    static final String[] FILTER = {"Smooth", "Sharp", "HQ"};
+    static final String[] FILTER = {"Smooth", "Sharp", "HQ", "FSR"};
     static final int REQ_FOLDER = 7;
 
     int game = 1;                       // selected: 0 Red Alert 2, 1 Yuri's Revenge
@@ -113,7 +113,7 @@ public class LauncherActivity extends Activity {
                 try {
                     for (String part : s.split("\\s+")) {
                         if (part.startsWith("res=")) res[i] = Math.max(0, Math.min(4, Integer.parseInt(part.substring(4))));
-                        if (part.startsWith("filter=")) filter[i] = Math.max(0, Math.min(2, Integer.parseInt(part.substring(7))));
+                        if (part.startsWith("filter=")) filter[i] = Math.max(0, Math.min(3, Integer.parseInt(part.substring(7))));
                     }
                 } catch (Exception ignored) {}
             }

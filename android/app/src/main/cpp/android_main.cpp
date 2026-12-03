@@ -131,7 +131,7 @@ std::string pendingGame, langFile, settingsFile;
 int resSel = 1, filterSel = 1;
 const char* const kResNames[] = {"600 lines (largest units)", "720 lines", "768 lines", "900 lines", "half the screen (x2, crispest)"};
 const int kResLines[] = {600, 720, 768, 900, 0};
-const char* const kFilterNames[] = {"smooth (bilinear)", "sharp", "HQ (bicubic)"};
+const char* const kFilterNames[] = {"smooth (bilinear)", "sharp", "HQ (bicubic)", "FSR (AMD FidelityFX)"};
 enum { ROW_LANG, ROW_RES, ROW_FILTER, ROW_START };
 std::vector<int> setupRows;
 std::vector<std::string> langs;   // [0] = the original
@@ -323,7 +323,7 @@ void startGame(const std::string& game)
 	langSel = 0;
 	for (size_t i = 1; i < langs.size(); i++) if (langs[i] == saved) langSel = (int)i;
 	if (FILE* f = fopen(settingsFile.c_str(), "r")) { if (fscanf(f, "res=%d filter=%d", &resSel, &filterSel) != 2) { resSel = 1; filterSel = 1; } fclose(f); }
-	resSel = std::max(0, std::min(resSel, 4)); filterSel = std::max(0, std::min(filterSel, 2));
+	resSel = std::max(0, std::min(resSel, 4)); filterSel = std::max(0, std::min(filterSel, 3));
 	setupRows.clear();
 	if (langs.size() > 1) setupRows.push_back(ROW_LANG);
 	setupRows.push_back(ROW_RES); setupRows.push_back(ROW_FILTER); setupRows.push_back(ROW_START);
@@ -482,7 +482,7 @@ int32_t onInput(android_app*, AInputEvent* ev)
 			{
 			case ROW_LANG: langSel = (langSel + 1) % (int)langs.size(); break;
 			case ROW_RES: resSel = (resSel + 1) % 5; break;
-			case ROW_FILTER: filterSel = (filterSel + 1) % 3; break;
+			case ROW_FILTER: filterSel = (filterSel + 1) % 4; break;
 			default: chooseLang(0); break;
 			}
 	}
