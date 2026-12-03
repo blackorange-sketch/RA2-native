@@ -303,6 +303,7 @@ void layout()
 }
 
 void launchGame(const std::string& game);
+void chooseLang(int);
 
 // before starting: offer the language packs, if the game folder has any
 void startGame(const std::string& game)
@@ -327,6 +328,10 @@ void startGame(const std::string& game)
 	if (langs.size() > 1) setupRows.push_back(ROW_LANG);
 	setupRows.push_back(ROW_RES); setupRows.push_back(ROW_FILTER); setupRows.push_back(ROW_START);
 	pendingGame = game;
+	// started from the app's launcher (it wrote the choices): no start screen
+	std::string tag = gb::kExe; tag = tag.substr(0, tag.find('.'));
+	std::string flag = langFile.substr(0, langFile.rfind('/')) + "/autostart_" + tag;
+	if (exists(flag)) { unlink(flag.c_str()); chooseLang(0); return; }
 	choosingLang = true;
 	setupTouched = false;
 	langUntil = nowMs() + 5000;

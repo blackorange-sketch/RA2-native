@@ -19,38 +19,45 @@
         android:isGame="true">
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_mode_config" />
         <activity
-            android:name="org.ra2native.MainActivity"
-            android:label="Yuri's Revenge"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher"
+            android:name="org.ra2native.LauncherActivity"
+            android:label="RA2 Native"
             android:exported="true"
-            android:windowSoftInputMode="adjustNothing|stateHidden"
-            android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
             android:screenOrientation="sensorLandscape"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-            <meta-data android:name="android.app.lib_name" android:value="ra2native" />
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
         <activity
+            android:name="org.ra2native.MainActivity"
+            android:label="Yuri's Revenge"
+            android:launchMode="singleTask"
+            android:taskAffinity="org.ra2native.yr"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher"
+            android:exported="false"
+            android:windowSoftInputMode="adjustNothing|stateHidden"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+            <meta-data android:name="android.app.lib_name" android:value="ra2native" />
+        </activity>
+        <activity
             android:name="org.ra2native.Ra2Activity"
             android:label="Red Alert 2"
+            android:launchMode="singleTask"
             android:icon="@mipmap/ic_launcher_ra2"
             android:roundIcon="@mipmap/ic_launcher_ra2"
             android:process=":ra2"
             android:taskAffinity="org.ra2native.ra2"
-            android:exported="true"
+            android:exported="false"
             android:windowSoftInputMode="adjustNothing|stateHidden"
             android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
             android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
             <meta-data android:name="android.app.lib_name" android:value="ra2classic" />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
     </application>
 </manifest>
