@@ -125,8 +125,15 @@ void startPicking()
 
 // ---- language packs: <game folder>/Languages/<name>/ with the files that replace the original ones (language.mix,
 // langmd.mix, audio...). Chosen at every start (the last choice preselected, taken after a few seconds).
-bool choosingLang = false;
-std::string pendingGame, langFile;
+bool choosingLang = false;   // the start screen: language, resolution, picture filter (taken after a few seconds)
+bool setupTouched = false;   // a tap on the start screen stops its countdown
+std::string pendingGame, langFile, settingsFile;
+int resSel = 1, filterSel = 1;
+const char* const kResNames[] = {"600 lines (largest units)", "720 lines", "768 lines", "900 lines", "half the screen (x2, crispest)"};
+const int kResLines[] = {600, 720, 768, 900, 0};
+const char* const kFilterNames[] = {"smooth (bilinear)", "sharp", "HQ (bicubic)"};
+enum { ROW_LANG, ROW_RES, ROW_FILTER, ROW_START };
+std::vector<int> setupRows;
 std::vector<std::string> langs;   // [0] = the original
 int langSel = 0;
 int64_t langUntil = 0;
@@ -229,8 +236,19 @@ void drawConsole()
 	if (choosingLang)
 	{
 		int left = (int)std::max<int64_t>(0, (langUntil - nowMs() + 999) / 1000);
-		text(0, "Language (tap one; " + std::to_string(left) + " s):", 0xffffd47f);
-		for (int i = 0; i < (int)langs.size() && i < rows - 1; i++) text(i + 1, (i == langSel ? "> " : "  ") + langs[i], i == langSel ? 0xff80ff80 : 0xffd8d8d8);
+		text(0, setupTouched ? "RA2 Native - tap a line to change it" : "RA2 Native - starting in " + std::to_string(left) + " s (tap a line to change it)", 0xffffd47f);
+		for (int i = 0; i < (int)setupRows.size(); i++)
+		{
+			std::string t;
+			switch (setupRows[i])
+			{
+			case ROW_LANG: t = "Language:   " + langs[langSel]; break;
+			case ROW_RES: t = "Resolution: " + std::string(kResNames[resSel]); break;
+			case ROW_FILTER: t = "Picture:    " + std::string(kFilterNames[filterSel]); break;
+			default: t = "[ START ]"; break;
+			}
+			text(i + 2, t, setupRows[i] == ROW_START ? 0xff80ff80 : 0xffd8d8d8);
+		}
 	}
 	else if (picking)
 	{
@@ -292,25 +310,31 @@ void startGame(const std::string& game)
 				if (e->d_name[0] != '.' && e->d_type == DT_DIR) langs.push_back(e->d_name);
 			closedir(d);
 		}
-	if (langs.size() == 1) { launchGame(game); return; }
 	std::sort(langs.begin() + 1, langs.end());
 	std::string saved;
 	if (FILE* f = fopen(langFile.c_str(), "r")) { char buf[256] = {}; if (fgets(buf, sizeof buf, f)) saved = buf; fclose(f); }
 	langSel = 0;
 	for (size_t i = 1; i < langs.size(); i++) if (langs[i] == saved) langSel = (int)i;
+	if (FILE* f = fopen(settingsFile.c_str(), "r")) { if (fscanf(f, "res=%d filter=%d", &resSel, &filterSel) != 2) { resSel = 1; filterSel = 1; } fclose(f); }
+	resSel = std::max(0, std::min(resSel, 4)); filterSel = std::max(0, std::min(filterSel, 2));
+	setupRows.clear();
+	if (langs.size() > 1) setupRows.push_back(ROW_LANG);
+	setupRows.push_back(ROW_RES); setupRows.push_back(ROW_FILTER); setupRows.push_back(ROW_START);
 	pendingGame = game;
 	choosingLang = true;
+	setupTouched = false;
 	langUntil = nowMs() + 5000;
 	dirty = true;
 }
 
-void chooseLang(int i)
+void chooseLang(int)
 {
 	choosingLang = false;
-	langSel = i;
-	if (FILE* f = fopen(langFile.c_str(), "w")) { fputs(i ? langs[i].c_str() : "", f); fclose(f); }
-	if (i) rt::config.langDir = langRoot(pendingGame.substr(0, pendingGame.rfind('/'))) + "/" + langs[i];
-	rt::log("language: %s", langs[i].c_str());
+	if (FILE* f = fopen(langFile.c_str(), "w")) { fputs(langSel ? langs[langSel].c_str() : "", f); fclose(f); }
+	if (FILE* f = fopen(settingsFile.c_str(), "w")) { fprintf(f, "res=%d filter=%d\n", resSel, filterSel); fclose(f); }
+	if (langSel) rt::config.langDir = langRoot(pendingGame.substr(0, pendingGame.rfind('/'))) + "/" + langs[langSel];
+	gfx::setFilter(filterSel);
+	rt::log("language: %s, resolution: %s, filter: %s", langs[langSel].c_str(), kResNames[resSel], kFilterNames[filterSel]);
 	dirty = true;
 	launchGame(pendingGame);
 }
@@ -322,7 +346,14 @@ void fitResolution(const std::string& dir)
 	int sw = gfx::width(), sh = gfx::height();
 	if (sw <= 0 || sh <= 0) return;
 	if (sw < sh) std::swap(sw, sh);
-	uint32_t h = 600, w = (uint32_t)((int64_t)h * sw / sh) & ~7u;
+	// shaped like the screen between the button columns; the chosen number of lines (at least 600: the menus are 800x600)
+	input::setScreen(sw, sh);
+	int rl = 0, rr = 0;
+	hud::reserves(sw, sh, rl, rr);
+	int aw = std::max(sw / 2, sw - rl - rr);
+	uint32_t h = kResLines[resSel] ? (uint32_t)kResLines[resSel] : (uint32_t)std::max(600, sh / 2);
+	uint32_t w = (uint32_t)((int64_t)h * aw / sh) & ~7u;
+	if (!kResLines[resSel] && sh / 2 >= 600) w = (uint32_t)(aw / 2) & ~7u;
 	if (w < 800) w = 800;
 	rt::config.wideW = w; rt::config.wideH = h;
 	std::string path;
@@ -432,8 +463,17 @@ int32_t onInput(android_app*, AInputEvent* ev)
 	}
 	else if (act == AMOTION_EVENT_ACTION_UP && !dragged && choosingLang)
 	{
-		int line = (int)(y / pickCh) - 2;   // row 0 is the header (rows start one line down)
-		if (line >= 0 && line < (int)langs.size()) chooseLang(line);
+		int line = (int)(y / pickCh) - 3;   // text row 0 (the header) is drawn one line down; the rows start at text row 2
+		setupTouched = true;
+		dirty = true;
+		if (line >= 0 && line < (int)setupRows.size())
+			switch (setupRows[line])
+			{
+			case ROW_LANG: langSel = (langSel + 1) % (int)langs.size(); break;
+			case ROW_RES: resSel = (resSel + 1) % 5; break;
+			case ROW_FILTER: filterSel = (filterSel + 1) % 3; break;
+			default: chooseLang(0); break;
+			}
 	}
 	else if (act == AMOTION_EVENT_ACTION_UP && !dragged)
 	{
@@ -481,6 +521,7 @@ void android_main(android_app* app)
 	std::string data = app->activity->internalDataPath ? app->activity->internalDataPath : "/data/local/tmp";
 	savedFile = data + "/gamepath.txt";
 	langFile = data + "/language.txt";
+	settingsFile = data + "/settings.txt";
 	rt::logHook = logSink;
 	rt::config.dataRoot = data;
 	rt::config.logFile = "/sdcard/ra2_native.log";
@@ -519,7 +560,7 @@ void android_main(android_app* app)
 			}
 		}
 		tick++;
-		if (choosingLang) { if (nowMs() >= langUntil) chooseLang(langSel); else dirty = true; }
+		if (choosingLang && !setupTouched) { if (nowMs() >= langUntil) chooseLang(0); else if (tick % 5 == 0) dirty = true; }
 		if (!window) continue;
 		if (gameShown())
 		{

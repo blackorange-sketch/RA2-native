@@ -48,16 +48,47 @@ GLuint compile(GLenum type, const char* src)
 	return s;
 }
 
+// Upscaling filters (the game's picture is about half the screen's size):
+//   0 smooth: bilinear;   1 sharp: "sharp bilinear" (integer prescale, then bilinear only across pixel borders);
+//   2 HQ: Catmull-Rom bicubic (9 bilinear taps) - sharper than bilinear without the blockiness of nearest
+int filterMode = 1;
+GLuint fprog[3] = {}, curProg = 0;
+GLint uTs[3] = {-1, -1, -1}, uOs[3] = {-1, -1, -1};
+const char* kVs = "#version 300 es\nout vec2 uv;\nvoid main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = vec2(p.x, 1.0 - p.y); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+const char* kFs[3] = {
+	"#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D t;\nuniform vec2 ts, os;\nout vec4 o;\n"
+	"void main(){ o = vec4(texture(t, uv).rgb, 1.0); }\n",
+	"#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D t;\nuniform vec2 ts, os;\nout vec4 o;\n"
+	"void main(){ vec2 texel = uv * ts; vec2 scale = max(floor(os / ts), vec2(1.0)); vec2 fl = floor(texel); vec2 s = fract(texel);\n"
+	" vec2 range = 0.5 - 0.5 / scale; vec2 cd = s - 0.5; vec2 f = (cd - clamp(cd, -range, range)) * scale + 0.5;\n"
+	" o = vec4(texture(t, (fl + f) / ts).rgb, 1.0); }\n",
+	"#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D t;\nuniform vec2 ts, os;\nout vec4 o;\n"
+	"void main(){ vec2 sp = uv * ts; vec2 p1 = floor(sp - 0.5) + 0.5; vec2 f = sp - p1;\n"
+	" vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f); vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f);\n"
+	" vec2 w12 = w1 + w2; vec2 p12 = (p1 + w2 / w12) / ts; vec2 p0 = (p1 - 1.0) / ts; vec2 p3 = (p1 + 2.0) / ts;\n"
+	" vec3 c = texture(t, vec2(p0.x, p0.y)).rgb * w0.x * w0.y + texture(t, vec2(p12.x, p0.y)).rgb * w12.x * w0.y + texture(t, vec2(p3.x, p0.y)).rgb * w3.x * w0.y\n"
+	"  + texture(t, vec2(p0.x, p12.y)).rgb * w0.x * w12.y + texture(t, vec2(p12.x, p12.y)).rgb * w12.x * w12.y + texture(t, vec2(p3.x, p12.y)).rgb * w3.x * w12.y\n"
+	"  + texture(t, vec2(p0.x, p3.y)).rgb * w0.x * w3.y + texture(t, vec2(p12.x, p3.y)).rgb * w12.x * w3.y + texture(t, vec2(p3.x, p3.y)).rgb * w3.x * w3.y;\n"
+	" o = vec4(clamp(c, 0.0, 1.0), 1.0); }\n"};
+
 void initGL()
 {
 	if (prog) return;
-	const char* vs = "#version 300 es\nout vec2 uv;\nvoid main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = vec2(p.x, 1.0 - p.y); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
-	const char* fs = "#version 300 es\nprecision mediump float;\nin vec2 uv;\nuniform sampler2D t;\nout vec4 o;\nvoid main(){ o = vec4(texture(t, uv).rgb, 1.0); }\n";
-	GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
-	prog = glCreateProgram();
-	glAttachShader(prog, v);
-	glAttachShader(prog, f);
-	glLinkProgram(prog);
+	GLuint v = compile(GL_VERTEX_SHADER, kVs);
+	for (int i = 0; i < 3; i++)
+	{
+		GLuint f = compile(GL_FRAGMENT_SHADER, kFs[i]);
+		fprog[i] = glCreateProgram();
+		glAttachShader(fprog[i], v);
+		glAttachShader(fprog[i], f);
+		glLinkProgram(fprog[i]);
+		GLint ok = 0;
+		glGetProgramiv(fprog[i], GL_LINK_STATUS, &ok);
+		if (!ok) { char b[512] = {}; glGetProgramInfoLog(fprog[i], sizeof b, nullptr, b); rt::log("GL: filter %d did not link: %s", i, b); glDeleteProgram(fprog[i]); fprog[i] = i ? fprog[0] : 0; }
+		uTs[i] = glGetUniformLocation(fprog[i], "ts");
+		uOs[i] = glGetUniformLocation(fprog[i], "os");
+	}
+	prog = fprog[0];
 	const char* rfs = "#version 300 es\nprecision mediump float;\nuniform vec4 c;\nout vec4 o;\nvoid main(){ o = c; }\n";
 	GLuint rf = compile(GL_FRAGMENT_SHADER, rfs);
 	rprog = glCreateProgram();
@@ -113,6 +144,7 @@ void setWindow(void* w)
 }
 
 bool ready() { return surf != EGL_NO_SURFACE; }
+void setFilter(int f) { filterMode = f < 0 || f > 2 ? 1 : f; }
 int width() { return surfW; }
 int height() { return surfH; }
 
@@ -153,9 +185,13 @@ bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glViewport(x, surfH - y - h, w, h);   // GL's origin is the bottom-left corner
-	glUseProgram(prog);
+	// the console (a screen-sized picture) is shown as it is; the game's picture through the chosen filter
+	int fm = (texW >= surfW * 9 / 10) ? 0 : filterMode;
+	glUseProgram(fprog[fm]);
 	glActiveTexture(GL_TEXTURE0);
-	glUniform1i(glGetUniformLocation(prog, "t"), 0);
+	glUniform1i(glGetUniformLocation(fprog[fm], "t"), 0);
+	glUniform2f(uTs[fm], (float)texW, (float)texH);
+	glUniform2f(uOs[fm], (float)w, (float)h);
 	glBindVertexArray(0);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	if (!lastHud.empty())
