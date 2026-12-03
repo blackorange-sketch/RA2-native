@@ -712,7 +712,7 @@ uint32_t dispatch(CPU* c, uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp)
 }
 
 // test input for the PC runner: RA2_CLICKS="ms:x,y;ms:kVK" (ms after start; kVK = a key press, e.g. k27 = Esc)
-struct TestClick { int64_t at; int x, y; bool done; int vk = 0; };
+struct TestClick { int64_t at; int x, y; bool done; int vk = 0; int phase = 0; };   // phase: 0 down (then up 100 ms later), 1 up
 std::vector<TestClick> testClicks = [] {
 	std::vector<TestClick> v;
 	if (const char* e = getenv("RA2_CLICKS"))
@@ -744,10 +744,13 @@ void testInput()
 				continue;
 			}
 			uint32_t lp = (uint32_t)(t.x & 0xffff) | ((uint32_t)t.y << 16);
+			if (t.phase == 1) { input::post(kMain, WM_LBUTTONUP, 0, lp); continue; }
 			log("test click at %d,%d", t.x, t.y);
 			input::post(kMain, WM_MOUSEMOVE, 0, lp);
 			input::post(kMain, WM_LBUTTONDOWN, 1, lp);
-			input::post(kMain, WM_LBUTTONUP, 0, lp);
+			TestClick up = t; up.at = ms + 100; up.done = false; up.phase = 1;
+			testClicks.push_back(up);
+			break;   // (the vector grew)
 		}
 }
 }
