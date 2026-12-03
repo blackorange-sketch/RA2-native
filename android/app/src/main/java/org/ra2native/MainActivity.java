@@ -2,6 +2,8 @@ package org.ra2native;
 
 import android.app.NativeActivity;
 import android.content.Context;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -59,6 +61,17 @@ public class MainActivity extends NativeActivity {
     // registered from native code (RegisterNatives)
     public static native void nativeChar(int codeUnit);
     public static native void nativeKey(int androidKey, boolean down);
+
+    // haptic feedback (native code, platform thread): 1 a tick (button, tap), 2 a click (selection box), 3 heavy (group set)
+    Vibrator vib;
+    public void buzz(int kind) {
+        try {
+            if (vib == null) vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib == null || !vib.hasVibrator()) return;
+            int e = kind >= 3 ? VibrationEffect.EFFECT_HEAVY_CLICK : kind == 2 ? VibrationEffect.EFFECT_CLICK : VibrationEffect.EFFECT_TICK;
+            vib.vibrate(VibrationEffect.createPredefined(e));
+        } catch (Exception ignored) {}
+    }
 
     public void toggleKeyboard() {
         runOnUiThread(new Runnable() {

@@ -13,7 +13,11 @@
 
 namespace
 {
-const char* kCfg = "/sdcard/ra3_buttons.cfg";
+const char* kCfg = "/sdcard/ra2_buttons.cfg";
+// group buttons: vk = 0x100 + the digit's key code; a tap selects the group, a hold (half a second) makes the
+// selection that group (Ctrl + digit)
+bool isGroup(int vk) { return vk >= 0x130 && vk <= 0x139; }
+std::chrono::steady_clock::time_point groupDown;
 
 struct Btn { std::string label; int vk; bool ctrl; int side; float fx = -1.f, fy = -1.f; };   // side 0 = left, 1 = right; fx, fy: moved by hand (centre, share of the screen)
 struct R { int x, y, w, h; };
@@ -65,6 +69,9 @@ void buildPages()
 	static char np[10][4];
 	for (int d = 0; d <= 9; d++) { snprintf(np[d], 4, "N%d", d); p3.push_back({np[d], 0x60 + d, false}); }
 	p3.push_back({"N+", 0x6b, false}); p3.push_back({"N-", 0x6d, false});
+	// group buttons (tap: select the group, hold: make the selection that group)
+	static char gl[10][4];
+	for (int d = 1; d <= 9; d++) { snprintf(gl[d], 4, "%d", d); p3.push_back({gl[d], 0x130 + d, false}); }
 	pages.push_back(p1); pages.push_back(p2); pages.push_back(p3);
 }
 
@@ -189,7 +196,16 @@ void load()
 	if (loaded) return;
 	loaded = true;
 	FILE* f = fopen(kCfg, "r");
-	if (!f) return;
+	if (!f)
+	{
+		// first start: Red Alert 2's own keys - Esc (menu), Deploy, Stop, Guard, scatter (X), same Type, the Ctrl / Alt
+		// / Shift latches (force fire, force move, waypoints), groups 1-3 and the right-button touch mode
+		const struct { const char* l; int vk; } def[] = {{"ESC", 0x1b}, {"D", 'D'}, {"S", 'S'}, {"G", 'G'}, {"X", 'X'}, {"T", 'T'},
+			{"CTRL", 0x11}, {"ALT", 0x12}, {"SHIFT", 0x10}, {"1", 0x131}, {"2", 0x132}, {"3", 0x133}, {"RMB", 0x02}};
+		for (auto& d : def) btns.push_back({d.l, d.vk, false, 0});
+		rt::log("hud: default Red Alert 2 buttons");
+		return;
+	}
 	char line[160];
 	while (fgets(line, sizeof line, f))
 	{
@@ -246,6 +262,14 @@ bool onTouch(int action, int idx, int count, const float* xs, const float* ys, s
 	if (isUp && pressed >= 0 && (action != PUP || idx == pressedPtr))
 	{
 		const Btn& b = btns[pressed];
+		if (isGroup(b.vk))
+		{
+			bool hold = std::chrono::steady_clock::now() - groupDown >= std::chrono::milliseconds(500);
+			int key = b.vk - 0x100;
+			out.push_back({key, true, hold}); out.push_back({key, false, hold});
+			pressed = -1; pressedPtr = -1;
+			return true;
+		}
 		out.push_back({b.vk, false, b.ctrl});
 		pressed = -1; pressedPtr = -1;
 		return true;
@@ -328,6 +352,7 @@ bool onTouch(int action, int idx, int count, const float* xs, const float* ys, s
 				if (int mb = mouseIdx(btns[e.first].vk); mb >= 0) { mouseLatched[mb] = !mouseLatched[mb]; return true; }
 				pressed = e.first; pressedPtr = idx;
 				const Btn& b = btns[pressed];
+				if (isGroup(b.vk)) { groupDown = std::chrono::steady_clock::now(); return true; }   // (decided on release)
 				out.push_back({b.vk, true, b.ctrl});
 				return true;
 			}

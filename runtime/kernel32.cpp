@@ -601,8 +601,19 @@ void waitWhileBackground()
 	gPausedNs += rdtsc_host() - t0;
 }
 }
-IMP_STD(K, GetTickCount, 0) { noteWait(c, "GetTickCount", 0); SET((uint32_t)(gameNs() / 1000000)); }
-IMP_ID("WINMM.dll", "timeGetTime", timeGetTime, 0) { noteWait(c, "timeGetTime", 0); SET((uint32_t)(gameNs() / 1000000)); }
+// busy waits: the game's menus and loading poll the counter in a tight loop (about a million calls a second from
+// 0x4093ce), which keeps a phone core at full speed. More than 40 reads within a millisecond: the thread naps 200 us -
+// a waiting loop wakes a fraction of a millisecond later, ordinary timing code never gets there
+static void calmSpin()
+{
+	thread_local uint64_t windowStart = 0;
+	thread_local uint32_t inWindow = 0;
+	uint64_t now = rdtsc_host();
+	if (now - windowStart > 1000000ull) { windowStart = now; inWindow = 0; return; }
+	if (++inWindow > 40) { std::this_thread::sleep_for(std::chrono::microseconds(200)); windowStart = rdtsc_host(); inWindow = 0; }
+}
+IMP_STD(K, GetTickCount, 0) { noteWait(c, "GetTickCount", 0); calmSpin(); SET((uint32_t)(gameNs() / 1000000)); }
+IMP_ID("WINMM.dll", "timeGetTime", timeGetTime, 0) { noteWait(c, "timeGetTime", 0); calmSpin(); SET((uint32_t)(gameNs() / 1000000)); }
 IMP_ID("WINMM.dll", "timeBeginPeriod", timeBeginPeriod, 4) { static int n = 0; if (n++ < 4) log("timeBeginPeriod(%u)", ARG(0)); SET(0); }
 IMP_ID("WINMM.dll", "timeEndPeriod", timeEndPeriod, 4) { SET(0); }
 // the 3.58 MHz ACPI timer frequency of the game's time: its timing code keeps the counter in 32-bit arithmetic
@@ -611,6 +622,7 @@ IMP_STD(K, QueryPerformanceFrequency, 1) { guest::store<uint64_t>(ARG(0), kQpcHz
 IMP_STD(K, QueryPerformanceCounter, 1)
 {
 	noteWait(c, "QPC", 0);
+	if (!getenv("RA2_NOCALM")) calmSpin();
 	if (static const char* at = getenv("RA2_STACKAT"); at)
 	{
 		static bool done = false;

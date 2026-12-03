@@ -3,6 +3,7 @@
 // resolves the samples to symbols (lifted functions are exported as f_<guest address>) every 30 s and logs the
 // hottest functions.
 #include <atomic>
+#include <cstdlib>
 #include <csignal>
 #include <cstring>
 #include <ctime>
@@ -86,6 +87,14 @@ void onProf(int, siginfo_t* si, void* uctx)
 		else fp = 0;
 		deep[i & (N - 1)][k] = ra;
 	}
+#elif defined(__x86_64__)
+	ucontext_t* uc = (ucontext_t*)uctx;
+	if (si && si->si_value.sival_int) return;   // (worker threads: only the main thread on the PC)
+	uint32_t i = head.fetch_add(1, std::memory_order_relaxed);
+	samples[i & (N - 1)] = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+	uintptr_t sp = (uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
+	callers[i & (N - 1)] = (sp >= stackLo && sp + 8 <= stackHi) ? *(uintptr_t*)sp : 0;   // (right at a function's start)
+	for (int k = 0; k < Deep; k++) deep[i & (N - 1)][k] = 0;
 #else
 	(void)uctx;
 #endif
@@ -291,7 +300,7 @@ void reporter()
 bool enabledNow()
 {
 	static bool on = [] {
-		if (access("/sdcard/ra3_prof", F_OK) != 0) return false;
+		if (access("/sdcard/ra3_prof", F_OK) != 0 && access("/sdcard/ra2_prof", F_OK) != 0 && !getenv("RA2_PROF")) return false;
 		struct sigaction sa{};
 		sa.sa_sigaction = onProf;
 		sa.sa_flags = SA_SIGINFO | SA_RESTART;

@@ -22,6 +22,7 @@
 #include "pe_loader.h"
 
 void dumpWaiters();
+void profStart();
 namespace rt
 {
 static void emit(const char* s)
@@ -208,6 +209,7 @@ int launch(const std::string& gameFile)
 
 	static CPU cpu;
 	spawnMainThread(&cpu);
+	profStart();   // (only with /sdcard/ra2_prof or RA2_PROF)
 	callGuest(&cpu, imageEntry, {});
 	log("entry returned, eax=%08x", cpu.r[EAX]);
 	return (int)cpu.r[EAX];

@@ -306,7 +306,7 @@ IMP_ID(U, "ToAscii", ToAscii, 20)
 	guest::store<uint16_t>(ARG(3), (uint8_t)ch);
 	SET(1);
 }
-IMP_ID(U, "MapVirtualKeyA", MapVirtualKeyA, 8) { SET(ARG(0)); }
+IMP_ID(U, "MapVirtualKeyA", MapVirtualKeyA, 8) { SET(input::mapVirtualKey(ARG(0), ARG(1))); }
 IMP_ID(U, "GetKeyNameTextA", GetKeyNameTextA, 12) { uint32_t sc = (ARG(0) >> 16) & 0xff; SET(putStr(ARG(1), sc ? std::string(1, (char)sc) : "")); }
 IMP_ID(U, "GetSysColor", GetSysColor, 4) { SET(0x00c0c0c0); }
 IMP_ID(U, "SetRect", SetRect, 20) { for (int i = 0; i < 4; i++) guest::store<uint32_t>(ARG(0) + 4 * i, ARG(1 + i)); SET(1); }

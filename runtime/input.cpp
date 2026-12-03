@@ -1,9 +1,11 @@
 // Android touch / keys -> Win32 window messages for the guest message pump (PeekMessageA / DispatchMessageA).
 #include "input.h"
 #include "hud.h"
+#include "gfx.h"
 
 #include <algorithm>
 #include <cmath>
+#include <atomic>
 #include <chrono>
 #include <unistd.h>
 #include <deque>
@@ -25,6 +27,8 @@ enum { WM_ACTIVATE = 0x6, WM_SETFOCUS = 0x7, WM_KEYDOWN = 0x100, WM_KEYUP = 0x10
 struct Msg { uint32_t hwnd, msg, wp, lp; int64_t readyAt; int32_t x, y; };
 
 std::mutex mu;
+std::atomic<int> hapticReq{0};   // strongest feedback asked for since the platform thread last looked
+void haptic(int k) { int c = hapticReq.load(); while (k > c && !hapticReq.compare_exchange_weak(c, k)) {} }
 std::deque<Msg> q;
 int64_t lastReady = 0;
 bool keys[256];
@@ -82,9 +86,41 @@ void push(uint32_t msg, uint32_t wp, uint32_t lp, int gapMs)
 uint32_t mouseFlags() { return (lDown ? 1u : 0u) | (rDown ? 2u : 0u) | (mDown ? 0x10u : 0u) | (keys[0x10] ? 4u : 0u) | (keys[0x11] ? 8u : 0u); }
 uint32_t xy() { return (uint32_t)(curX & 0xffff) | ((uint32_t)(curY & 0xffff) << 16); }
 
+// pinch zoom of battles (display only, up to 2x): the battlefield part of the picture is magnified, the tab row on top
+// and the sidebar on the right stay as they are. zox, zoy: the shown part's corner within the battlefield
+constexpr int kSideW = 168, kTabH = 16;
+float zoom = 1.f, zox = 0, zoy = 0;
+bool zoomed() { return zoom > 1.001f && !rt::shellActive() && bw > kSideW * 2 && bh > kTabH * 4; }
+void zoomClamp()
+{
+	float tw = (float)(bw - kSideW), th = (float)(bh - kTabH);
+	zox = std::max(0.f, std::min(tw - tw / zoom, zox));
+	zoy = std::max(0.f, std::min(th - th / zoom, zoy));
+}
+// screen -> picture through the zoom (false: outside the battlefield, map linearly)
+bool zoomMap(float sx, float sy, float& px, float& py)
+{
+	if (!zoomed()) return false;
+	float fx = (sx - vx) * bw / std::max(1, vw), fy = (sy - vy) * bh / std::max(1, vh);
+	if (fx >= bw - kSideW || fy < kTabH) return false;
+	px = zox + fx / zoom; py = kTabH + zoy + (fy - kTabH) / zoom;
+	return true;
+}
+// the pinch: scale by f around the screen point (sx, sy), which keeps showing the same spot
+void zoomBy(float f, float sx, float sy)
+{
+	if (rt::shellActive()) return;
+	float fx = (sx - vx) * bw / std::max(1, vw), fy = (sy - vy) * bh / std::max(1, vh) - kTabH;
+	float px = zox + fx / zoom, py = zoy + fy / zoom;
+	zoom = std::max(1.f, std::min(2.f, zoom * f));
+	zox = px - fx / zoom; zoy = py - fy / zoom;
+	zoomClamp();
+}
 void mapTo(float sx, float sy)
 {
+	float zx, zy;
 	int x = (int)((sx - vx) * bw / std::max(1, vw)), y = (int)((sy - vy) * bh / std::max(1, vh));
+	if (zoomMap(sx, sy, zx, zy)) { x = (int)zx; y = (int)zy; }
 	curX = std::max(0, std::min(bw - 1, x));
 	curY = std::max(0, std::min(bh - 1, y));
 	rt::uiUnmap(curX, curY);   // enlarged HUD panels: back to where the game has them
@@ -114,6 +150,14 @@ namespace
 {
 void clickWithMods(bool right)
 {
+	haptic(1);
+	// double tap = double click (all units of that type): the game wants both clicks on nearly the same pixel, a finger
+	// lands a few pixels off - a second tap close by within half a second goes to the first tap's spot
+	static int64_t lastAt = -100000;
+	static int lastX = 0, lastY = 0;
+	int64_t t = nowMs();
+	if (!right && t - lastAt < 500 && abs(curX - lastX) + abs(curY - lastY) <= std::max(14, bh / 30)) { curX = lastX; curY = lastY; push(WM_MOUSEMOVE, mouseFlags(), xy(), 0); lastAt = -100000; }
+	else if (!right) { lastAt = t; lastX = curX; lastY = curY; }
 	bool c = ctrlSticky, a = altSticky;
 	if (c) { keys[0x11] = true; push(WM_KEYDOWN, 0x11, 1, 0); }
 	if (a) { keys[0x12] = true; push(WM_KEYDOWN, 0x12, 1, 0); }
@@ -192,7 +236,8 @@ void panMove(float sx, float sy, bool mid = false)
 	float dir = (!mid && rt::config.panInvert) ? -1.f : 1.f;   // no camera known (yet): plain inverted pan
 	// two fingers (middle button): the camera turns; the launcher's CAMERA ROTATION speeds it up
 	float gain = kPanGain * (mid ? rt::config.rotateSpeed / 100.f : 1.f);
-	panRelative(dir * (sx - panPX) * bw / std::max(1, vw) * gain, dir * (sy - panPY) * bh / std::max(1, vh) * gain, mid);
+	float zg = zoomed() ? 1.f / zoom : 1.f;   // magnified: the map moves as far as the finger on the screen
+	panRelative(dir * (sx - panPX) * bw / std::max(1, vw) * gain * zg, dir * (sy - panPY) * bh / std::max(1, vh) * gain * zg, mid);
 	panPX = sx; panPY = sy;
 }
 // the cursor moves by dx, dy back buffer pixels with the button held (re-grabbed at the centre near an edge)
@@ -625,6 +670,17 @@ void modButtonRect(int idx, int& x, int& y, int& w, int& h) { int u = std::max(4
 bool modActive(int idx) { return idx == 0 ? ctrlSticky : altSticky; }
 void setBackSize(int w, int h) { bw = w; bh = h; }
 void backSize(int& w, int& h) { w = bw; h = bh; }
+int takeHaptic() { return hapticReq.exchange(0); }
+std::vector<gfx::Piece> zoomPieces()
+{
+	std::lock_guard<std::mutex> g(mu);
+	if (!zoomed()) return {};
+	zoomClamp();
+	float W = (float)bw, H = (float)bh, tw = bw - kSideW, th = bh - kTabH;
+	return {{0, 0, tw / W, kTabH / H, 0, 0, tw / W, kTabH / H},                                         // tab row
+		{0, kTabH / H, tw / W, th / H, zox / W, (kTabH + zoy) / H, tw / zoom / W, th / zoom / H},   // battlefield
+		{tw / W, 0, kSideW / W, 1, tw / W, 0, kSideW / W, 1}};                                       // sidebar
+}
 void setView(int x, int y, int w, int h, int backW, int backH) { vx = x; vy = y; vw = w; vh = h; bw = backW; bh = backH; }
 
 void onMouse(int action, float x, float y, int buttons, float vscroll)
@@ -760,6 +816,8 @@ void onTouch(int action, int idx, int count, const float* xs, const float* ys)
 	{
 		std::vector<hud::KeyEv> kev;
 		bool used = hud::onTouch(action, idx, count, xs, ys, kev);
+		if (used && (action == 0 || action == 5)) haptic(1);
+		for (auto& k : kev) if (k.ctrl && k.down && k.vk >= '0' && k.vk <= '9') haptic(3);   // a group set by holding its button
 		applyKeyEvs(kev);   // (Alt arrives as WM_SYSKEYDOWN/UP with the context bit, as on Windows)
 		if (used) { swallow = (action == 0 || action == 5) ? true : swallow; if (action == 1 || action == 3) swallow = false; return; }
 	}
@@ -816,7 +874,7 @@ void onTouch(int action, int idx, int count, const float* xs, const float* ys)
 				// minimap: the right button moves the camera there, held while the finger moves
 				if (onRadar) { dragMode = 3; rDown = true; push(WM_RBUTTONDOWN, mouseFlags(), xy(), 0); }
 				// (in menus every drag is a left drag: sliders, lists)
-				else if (now - downAt >= 250 || hud::mouseMode(0) || rt::shellActive()) { dragMode = 1; lDown = true; push(WM_LBUTTONDOWN, mouseFlags(), xy(), 0); }
+				else if (now - downAt >= 250 || hud::mouseMode(0) || rt::shellActive()) { if (!rt::shellActive()) haptic(2); dragMode = 1; lDown = true; push(WM_LBUTTONDOWN, mouseFlags(), xy(), 0); }
 				else
 				{
 					dragMode = 2; rDown = true;
@@ -834,10 +892,9 @@ void onTouch(int action, int idx, int count, const float* xs, const float* ys)
 		{
 			float cx = (xs[0] + xs[1]) / 2, cy = (ys[0] + ys[1]) / 2, d = hypotf(xs[1] - xs[0], ys[1] - ys[0]);
 			if (fabsf(d - lastDist) > std::max(20, scrH / 40)) twoMoved = true;
-			// pinch -> wheel
-			wheelAcc += d - lastDist; lastDist = d;
-			while (wheelAcc > 50) { wheelAcc -= 50; push(WM_MOUSEWHEEL, (uint32_t)(120 & 0xffff) << 16, xy(), 0); }
-			while (wheelAcc < -50) { wheelAcc += 50; push(WM_MOUSEWHEEL, (uint32_t)(-120 & 0xffff) << 16, xy(), 0); }
+			// pinch -> zoom of the picture (RA2 has no camera zoom); not while the two fingers scroll the map
+			if (!twoPan && lastDist > 1 && d > 1) zoomBy(d / lastDist, cx, cy);
+			lastDist = d;
 			// centre drift -> camera pan (right-drag)
 			if (!twoPan && fabsf(cx - twoStartX) + fabsf(cy - twoStartY) > std::max(60, scrH / 20))
 			{
@@ -1027,3 +1084,17 @@ bool take(uint32_t& hwnd, uint32_t& msg, uint32_t& wp, uint32_t& lp, int& x, int
 }
 IMP_ID("USER32.dll", "GetKeyState", GetKeyState, 4) { SET((uint32_t)(int32_t)keyState(ARG(0))); }
 IMP_ID("USER32.dll", "GetAsyncKeyState", GetAsyncKeyState, 4) { SET((uint32_t)(int32_t)keyState(ARG(0))); }
+
+// MapVirtualKey for the game: 0 key -> scan code, 1 / 3 scan code -> key, 2 key -> character
+uint32_t input::mapVirtualKey(uint32_t code, uint32_t type)
+{
+	if (type == 0 || type == 4) return scanOf(code) & 0xff;
+	if (type == 1 || type == 3)
+	{
+		for (uint32_t vk = 1; vk < 256; vk++)
+			if ((scanOf(vk) & 0xff) == (code & 0xff) && !(scanOf(vk) & 0x100)) return vk;
+		return 0;
+	}
+	if (type == 2) return (code >= '0' && code <= '9') || (code >= 'A' && code <= 'Z') || code == ' ' ? code : 0;
+	return 0;
+}

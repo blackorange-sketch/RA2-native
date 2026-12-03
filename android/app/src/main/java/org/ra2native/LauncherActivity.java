@@ -52,6 +52,7 @@ public class LauncherActivity extends Activity {
     int[] res = {1, 1}, filter = {1, 1};
     String[] lang = {"", ""};
     boolean logOn = true;               // the log file on the shared storage (/sdcard/ra2_native*.log)
+    boolean hapticOn = true;            // vibration on taps and buttons
     LinearLayout root, settings;
     View[] cards = new View[2];
     TextView[] cardStatus = new TextView[2];
@@ -103,6 +104,7 @@ public class LauncherActivity extends Activity {
     }
     void load() {
         logOn = !"0".equals(read(f("logging.txt")));
+        hapticOn = !"0".equals(read(f("haptics.txt")));
         String g = read(f("launcher_game.txt"));
         if ("0".equals(g)) game = 0;
         for (int i = 0; i < 2; i++) {
@@ -124,6 +126,7 @@ public class LauncherActivity extends Activity {
     void save() {
         write(f("launcher_game.txt"), String.valueOf(game));
         write(f("logging.txt"), logOn ? "1" : "0");
+        write(f("haptics.txt"), hapticOn ? "1" : "0");
         for (int i = 0; i < 2; i++) {
             write(f("language_" + TAG[i] + ".txt"), lang[i]);
             write(f("settings_" + TAG[i] + ".txt"), "res=" + res[i] + " filter=" + filter[i] + "\n");
@@ -293,6 +296,7 @@ public class LauncherActivity extends Activity {
         String hint = RES_HINT[res[game]];
         if (!hint.isEmpty()) { TextView ht = text(hint, 11, 0xFF6B7280, false); settings.addView(ht); }
         row("Picture", FILTER, filter[game], k -> filter[game] = k);
+        row("Vibration", new String[]{"Off", "On"}, hapticOn ? 1 : 0, k -> hapticOn = k == 1);
         row("Log file (for bug reports)", new String[]{"Off", "On"}, logOn ? 1 : 0, k -> logOn = k == 1);
 
         TextView fl = text("Game folder", 12, 0xFF9CA3AF, false);

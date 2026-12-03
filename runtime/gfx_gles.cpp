@@ -8,6 +8,7 @@
 #include <android/native_window.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <vector>
@@ -57,8 +58,10 @@ GLuint compile(GLenum type, const char* src)
 //   2 HQ: Catmull-Rom bicubic (9 bilinear taps) - sharper than bilinear without the blockiness of nearest
 int filterMode = 1;
 GLuint fprog[3] = {}, curProg = 0;
-GLint uTs[3] = {-1, -1, -1}, uOs[3] = {-1, -1, -1};
-const char* kVs = "#version 300 es\nout vec2 uv;\nvoid main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = vec2(p.x, 1.0 - p.y); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+GLint uTs[3] = {-1, -1, -1}, uOs[3] = {-1, -1, -1}, uSr[3] = {-1, -1, -1};
+std::vector<Piece> pieces;   // (under mu)
+bool piecesDirty = false;
+const char* kVs = "#version 300 es\nuniform vec4 sr;\nout vec2 uv;\nvoid main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); uv = sr.xy + vec2(p.x, 1.0 - p.y) * sr.zw; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
 const char* kFs[3] = {
 	"#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D t;\nuniform vec2 ts, os;\nout vec4 o;\n"
 	"void main(){ o = vec4(texture(t, uv).rgb, 1.0); }\n",
@@ -124,7 +127,7 @@ const char* kRcas =
 	" vec3 lr = max(-hitMin, hitMax); float lobe = max(-0.1875, min(max(lr.r, max(lr.g, lr.b)), 0.0)) * 0.87;\n"
 	" o = vec4((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 1.0); }\n";
 GLuint easuProg = 0, rcasProg = 0, fbo = 0, fboTex = 0;
-GLint eTs = -1, eOs = -1, rOs = -1;
+GLint eTs = -1, eOs = -1, rOs = -1, eSr = -1, rSr = -1;
 int fboW = 0, fboH = 0;
 
 void initGL()
@@ -143,6 +146,7 @@ void initGL()
 		if (!ok) { char b[512] = {}; glGetProgramInfoLog(fprog[i], sizeof b, nullptr, b); rt::log("GL: filter %d did not link: %s", i, b); glDeleteProgram(fprog[i]); fprog[i] = i ? fprog[0] : 0; }
 		uTs[i] = glGetUniformLocation(fprog[i], "ts");
 		uOs[i] = glGetUniformLocation(fprog[i], "os");
+		uSr[i] = glGetUniformLocation(fprog[i], "sr");
 	}
 	prog = fprog[0];
 	auto link = [&](const char* src, const char* what) {
@@ -154,8 +158,8 @@ void initGL()
 	};
 	easuProg = link(kEasu, "FSR EASU");
 	rcasProg = link(kRcas, "FSR RCAS");
-	if (easuProg) { eTs = glGetUniformLocation(easuProg, "ts"); eOs = glGetUniformLocation(easuProg, "os"); }
-	if (rcasProg) rOs = glGetUniformLocation(rcasProg, "os");
+	if (easuProg) { eTs = glGetUniformLocation(easuProg, "ts"); eOs = glGetUniformLocation(easuProg, "os"); eSr = glGetUniformLocation(easuProg, "sr"); }
+	if (rcasProg) { rOs = glGetUniformLocation(rcasProg, "os"); rSr = glGetUniformLocation(rcasProg, "sr"); }
 	const char* rfs = "#version 300 es\nprecision mediump float;\nuniform vec4 c;\nout vec4 o;\nvoid main(){ o = c; }\n";
 	GLuint rf = compile(GL_FRAGMENT_SHADER, rfs);
 	rprog = glCreateProgram();
@@ -237,16 +241,25 @@ void setLooper(void* l) { looper = (ALooper*)l; }
 bool pending() { std::lock_guard<std::mutex> l(mu); return ovDirty; }
 
 bool picture(int& w, int& h) { std::lock_guard<std::mutex> l(mu); w = ovW; h = ovH; return ovW > 0; }
+void setPieces(const std::vector<Piece>& p)
+{
+	std::lock_guard<std::mutex> l(mu);
+	if (p.size() == pieces.size() && std::equal(p.begin(), p.end(), pieces.begin(), [](const Piece& a, const Piece& b) { return !memcmp(&a, &b, sizeof a); })) return;
+	pieces = p; piecesDirty = true;
+}
 void setViewport(int x, int y, int w, int h) { std::lock_guard<std::mutex> l(mu); vpX = x; vpY = y; vpW = w; vpH = h; }
 
 bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 {
 	if (surf == EGL_NO_SURFACE) return false;
 	int x, y, w, h;
+	std::vector<Piece> pc;
 	{
 		std::lock_guard<std::mutex> l(mu);
+		pc = pieces;
 		bool hudChanged = hud ? !(hud->size() == lastHud.size() && std::equal(hud->begin(), hud->end(), lastHud.begin(), [](const Rect& a, const Rect& b) { return !memcmp(&a, &b, sizeof a); })) : !lastHud.empty();
-		if (!ovDirty && !force && !hudChanged) return false;
+		if (!ovDirty && !force && !hudChanged && !piecesDirty) return false;
+		piecesDirty = false;
 		if (hud) lastHud = *hud; else lastHud.clear();
 		if (is565 ? pic565.empty() : overlay.empty()) return false;
 		initGL();
@@ -275,6 +288,21 @@ bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 	glClearColor(0, 0, 0, 1);
 	glClear(GL_COLOR_BUFFER_BIT);
 	glViewport(x, surfH - y - h, w, h);   // GL's origin is the bottom-left corner
+	// each piece of the (zoomed) picture into its part of the viewport; GL viewports count from the bottom (ox, oy: the
+	// viewport's corner in the target, vh: its height)
+	auto forPieces = [&](int ox, int oy, int vh, auto&& draw) {
+		static const Piece whole = {0, 0, 1, 1, 0, 0, 1, 1};
+		const Piece* b = pc.empty() ? &whole : pc.data();
+		size_t n = pc.empty() ? 1 : pc.size();
+		for (size_t i = 0; i < n; i++)
+		{
+			const Piece& p = b[i];
+			int x0 = (int)lroundf(p.dx * w), x1 = (int)lroundf((p.dx + p.dw) * w), y0 = (int)lroundf(p.dy * h), y1 = (int)lroundf((p.dy + p.dh) * h);
+			if (x1 <= x0 || y1 <= y0 || p.sw <= 0 || p.sh <= 0) continue;
+			glViewport(ox + x0, oy + vh - y1, x1 - x0, y1 - y0);
+			draw(p, x1 - x0, y1 - y0);
+		}
+	};
 	// FSR: EASU into an output-sized texture, then RCAS onto the screen
 	bool fsr = filterMode == 3 && texW < surfW * 9 / 10 && easuProg && rcasProg;
 	if (fsr)
@@ -292,19 +320,18 @@ bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 			fboW = w; fboH = h;
 		}
 		glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-		glViewport(0, 0, w, h);
 		glUseProgram(easuProg);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, tex);
 		glUniform1i(glGetUniformLocation(easuProg, "t"), 0);
 		glUniform2f(eTs, (float)texW, (float)texH);
-		glUniform2f(eOs, (float)w, (float)h);
-		glDrawArrays(GL_TRIANGLES, 0, 3);
+		forPieces(0, 0, h, [&](const Piece& p, int pw, int ph) { glUniform4f(eSr, p.sx, p.sy, p.sw, p.sh); glUniform2f(eOs, pw / p.sw, ph / p.sh); glDrawArrays(GL_TRIANGLES, 0, 3); });
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		glViewport(x, surfH - y - h, w, h);
 		glUseProgram(rcasProg);
 		glBindTexture(GL_TEXTURE_2D, fboTex);
 		glUniform1i(glGetUniformLocation(rcasProg, "t"), 0);
+		glUniform4f(rSr, 0, 0, 1, 1);
 		glUniform2f(rOs, (float)w, (float)h);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 		glBindTexture(GL_TEXTURE_2D, tex);
@@ -316,9 +343,8 @@ bool drawOverlayAndPresent(bool force, const std::vector<Rect>* hud)
 	glActiveTexture(GL_TEXTURE0);
 	glUniform1i(glGetUniformLocation(fprog[fm], "t"), 0);
 	glUniform2f(uTs[fm], (float)texW, (float)texH);
-	glUniform2f(uOs[fm], (float)w, (float)h);
 	glBindVertexArray(0);
-	glDrawArrays(GL_TRIANGLES, 0, 3);
+	forPieces(x, surfH - y - h, h, [&](const Piece& p, int pw, int ph) { glUniform4f(uSr[fm], p.sx, p.sy, p.sw, p.sh); glUniform2f(uOs[fm], pw / p.sw, ph / p.sh); glDrawArrays(GL_TRIANGLES, 0, 3); });
 	}
 	if (!lastHud.empty())
 	{

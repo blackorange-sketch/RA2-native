@@ -3,13 +3,18 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
+#include "gfx.h"
 
 namespace input
 {
+uint32_t mapVirtualKey(uint32_t code, uint32_t type);
 // Where the (letterboxed) back buffer sits on the screen; set on every present.
 void setBackSize(int w, int h);   // the game's client area (D3D back buffer) changed
 void backSize(int& w, int& h);
 void setView(int vx, int vy, int vw, int vh, int backW, int backH);
+std::vector<gfx::Piece> zoomPieces();
+int takeHaptic();   // vibration asked for since the last call: 0 none, 1 tick, 2 click, 3 heavy   // the pinch zoom of battles, for the presenter (empty: not zoomed)
 
 // Touch event from Android. action: AMOTION_EVENT_ACTION_* (masked), idx = index of the pointer that changed.
 void onTouch(int action, int idx, int count, const float* xs, const float* ys);

@@ -19,6 +19,10 @@ void postPicture565(const uint16_t* px, int w, int h, int pitch);   // the game'
 bool picture(int& w, int& h);               // size of the last posted picture
 void setViewport(int x, int y, int w, int h);   // where the picture goes on the screen (0 size: whole screen)
 struct Rect { int x, y, w, h; float r, g, b, a; };   // screen pixels, top-left origin
+// zoomed view: parts of the picture (s*, fractions of the picture) drawn into parts of the viewport (d*, fractions);
+// none: the whole picture fills the viewport
+struct Piece { float dx, dy, dw, dh, sx, sy, sw, sh; };
+void setPieces(const std::vector<Piece>& p);
 // platform thread: shows the latest picture with the on-screen buttons on top; returns false when nothing new was posted
 // and force is off
 bool drawOverlayAndPresent(bool force = false, const std::vector<Rect>* hud = nullptr);
@@ -35,6 +39,8 @@ inline void postPicture565(const uint16_t*, int, int, int) {}
 inline bool picture(int&, int&) { return false; }
 inline void setViewport(int, int, int, int) {}
 struct Rect { int x, y, w, h; float r, g, b, a; };
+struct Piece { float dx, dy, dw, dh, sx, sy, sw, sh; };
+inline void setPieces(const std::vector<Piece>&) {}
 inline bool drawOverlayAndPresent(bool = false, const std::vector<Rect>* = nullptr) { return false; }
 #endif
 }

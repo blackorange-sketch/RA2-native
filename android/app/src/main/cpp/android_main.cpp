@@ -170,6 +170,26 @@ void registerNatives(android_app* app)
 	app->activity->vm->DetachCurrentThread();
 }
 
+// vibration (the launcher's switch: haptics.txt)
+bool hapticsOn = true;
+void buzz(android_app* app, int kind)
+{
+	if (!hapticsOn || kind <= 0) return;
+	JNIEnv* env = nullptr;
+	app->activity->vm->AttachCurrentThread(&env, nullptr);
+	static jmethodID mid = nullptr;
+	static bool looked = false;
+	if (!looked)
+	{
+		looked = true;
+		mid = env->GetMethodID(env->GetObjectClass(app->activity->clazz), "buzz", "(I)V");
+		if (env->ExceptionCheck()) { env->ExceptionClear(); mid = nullptr; }
+	}
+	if (mid) env->CallVoidMethod(app->activity->clazz, mid, (jint)kind);
+	if (env->ExceptionCheck()) env->ExceptionClear();
+	app->activity->vm->DetachCurrentThread();
+}
+
 void toggleKeyboard(android_app* app)
 {
 	JNIEnv* env = nullptr;
@@ -545,6 +565,7 @@ void android_main(android_app* app)
 	std::string logPath = std::string("/sdcard/ra2_native") + (strcmp(gb::kExe, "game.exe") == 0 ? "_ra2" : "") + ".log";
 	bool logOn = true;
 	if (FILE* f = fopen((data + "/logging.txt").c_str(), "r")) { logOn = fgetc(f) != '0'; fclose(f); }
+	if (FILE* f = fopen((data + "/haptics.txt").c_str(), "r")) { hapticsOn = fgetc(f) != '0'; fclose(f); }
 	unlink(logPath.c_str());
 	rt::config.logFile = logOn ? logPath : "";
 	bool asked = false;
@@ -594,6 +615,7 @@ void android_main(android_app* app)
 			if (!gfx::pending() && !touched && since < 500) continue;
 			lastDraw = nowMs();
 			layout();
+			gfx::setPieces(input::zoomPieces());
 			input::dragTick();
 			static std::vector<gfx::Rect> hudRects;
 			hudRects.clear();
@@ -619,12 +641,14 @@ void android_main(android_app* app)
 				hud::draw(rect);
 			}
 			if (input::takeKeyboardToggle()) toggleKeyboard(gApp);
+			buzz(gApp, input::takeHaptic());
 			gfx::drawOverlayAndPresent(false, &hudRects);
 		}
 		else if (dirty.exchange(false))
 		{
 			drawConsole();
 			gfx::setViewport(0, 0, 0, 0);
+			gfx::setPieces({});
 			gfx::drawOverlayAndPresent(true);
 		}
 	}
