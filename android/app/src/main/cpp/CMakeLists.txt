@@ -10,7 +10,7 @@ if(NOT FFMPEG_DIR)
 endif()
 set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
 set(RT_FILES guest imports pe_loader heap rt fmt crt kernel32 misc input cursor ws2 dsound perfhint prof launch hud
-  win32_ra2 user32_wm ddraw ddraw_present blowfish_com westwood/blowfish bink storage gfx_gles)
+  win32_ra2 user32_wm ddraw ddraw_present blowfish_com westwood/blowfish bink storage shellwide gfx_gles)
 if(NOT LIFTED_RA2_DIR)
   message(FATAL_ERROR "LIFTED_RA2_DIR (lifted game.exe of Red Alert 2) is required")
 endif()
