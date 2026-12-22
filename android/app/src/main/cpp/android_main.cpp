@@ -26,6 +26,7 @@
 #include "hud.h"
 #include "input.h"
 #include "launch.h"
+#include "shellwide.h"
 
 namespace
 {
@@ -372,6 +373,7 @@ void chooseLang(int)
 
 // The game's resolution in RA2MD.INI: left at the original 640x480 (or missing), it becomes a mode shaped like the
 // phone's screen, 600 pixels high (the battlefield fills the screen; menus stay 800x600).
+bool wideMenu = true;   // menus over the whole width of the screen
 void fitResolution(const std::string& dir)
 {
 	int sw = gfx::width(), sh = gfx::height();
@@ -387,6 +389,8 @@ void fitResolution(const std::string& dir)
 	if (!kResLines[resSel] && sh / 2 >= 600) w = (uint32_t)(aw / 2) & ~7u;
 	if (w < 800) w = 800;
 	rt::config.wideW = w; rt::config.wideH = h;
+	// the menus are drawn at 800x600 and rebuilt at the shape of the whole screen (the launcher's switch: widemenu.txt)
+	shellwide::setWidth(wideMenu ? std::min(1600, (int)((int64_t)600 * sw / sh) & ~1) : 0);
 	std::string path;
 	if (DIR* d = opendir(dir.c_str()))
 	{
@@ -565,6 +569,7 @@ void android_main(android_app* app)
 	std::string logPath = std::string("/sdcard/ra2_native") + (strcmp(gb::kExe, "game.exe") == 0 ? "_ra2" : "") + ".log";
 	bool logOn = true;
 	if (FILE* f = fopen((data + "/logging.txt").c_str(), "r")) { logOn = fgetc(f) != '0'; fclose(f); }
+	if (FILE* f = fopen((data + "/widemenu.txt").c_str(), "r")) { wideMenu = fgetc(f) != '0'; fclose(f); }
 	if (FILE* f = fopen((data + "/haptics.txt").c_str(), "r")) { hapticsOn = fgetc(f) != '0'; fclose(f); }
 	unlink(logPath.c_str());
 	rt::config.logFile = logOn ? logPath : "";

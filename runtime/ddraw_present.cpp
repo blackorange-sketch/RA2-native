@@ -11,6 +11,7 @@
 #include "ddraw.h"
 #include "gfx.h"
 #include "rt.h"
+#include "shellwide.h"
 
 namespace ddraw
 {
@@ -29,6 +30,7 @@ uint64_t frames() { return gFrames.load(); }
 void present(const uint16_t* px, int w, int h, int pitch)
 {
 	uint64_t n = ++gFrames;
+	{ int ow, oh, op; if (const uint16_t* wide = shellwide::compose(px, w, h, pitch, ow, oh, op)) { px = wide; w = ow; h = oh; pitch = op; } }
 #ifdef __ANDROID__
 	// every picture is posted as it is (RGB565; the GPU converts it); the platform thread shows the latest one
 	gfx::postPicture565(px, w, h, pitch);
@@ -36,7 +38,7 @@ void present(const uint16_t* px, int w, int h, int pitch)
 	static const char* dir = getenv("RA2_DUMP");
 	static const int every = getenv("RA2_DUMP_EVERY") ? atoi(getenv("RA2_DUMP_EVERY")) : 60;
 	if (n == 1 || n % 300 == 0) rt::log("ddraw: frame %llu (%dx%d)", (unsigned long long)n, w, h);
-	if (!dir || (n % (uint64_t)(every > 0 ? every : 60)) != 1) return;
+	if (!dir || (every > 1 && n % (uint64_t)every != 1)) return;
 	std::string f = std::string(dir) + "/frame" + std::to_string(n) + ".ppm";
 	FILE* o = fopen(f.c_str(), "wb");
 	if (!o) return;

@@ -490,3 +490,22 @@ IMP_ID(DD, "DirectDrawEnumerateA", DirectDrawEnumerateA, 8)
 }
 
 void ddraw::mode(int& w, int& h) { w = (int)modeW; h = (int)modeH; if (!modeSet) { w = 800; h = 600; } }
+
+const uint16_t* ddraw::pixelsOf(uint32_t gs, int& w, int& h, int& pitch)
+{
+	// the game's surface class keeps its IDirectDrawSurface pointer among its first fields
+	for (uint32_t i = 1; i < 14; i++)
+		if (Obj* o = find(guest::load<uint32_t>(gs + 4 * i)); o && o->kind == KSurface && o->bits)
+		{
+			w = (int)o->w; h = (int)o->h; pitch = (int)o->pitch;
+			return (const uint16_t*)guest::host(o->bits);
+		}
+	// or a surface in ordinary memory: {vtable, width, height, lock level, bytes per pixel, buffer, buffer size}
+	uint32_t gw = guest::load<uint32_t>(gs + 4), gh = guest::load<uint32_t>(gs + 8), bits = guest::load<uint32_t>(gs + 20);
+	if (gw && gw <= 4096 && gh && gh <= 4096 && guest::load<uint32_t>(gs + 16) == 2 && bits && guest::load<uint32_t>(gs + 24) >= gw * gh * 2)
+	{
+		w = (int)gw; h = (int)gh; pitch = (int)gw * 2;
+		return (const uint16_t*)guest::host(bits);
+	}
+	return nullptr;
+}

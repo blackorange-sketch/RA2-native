@@ -2,6 +2,7 @@
 #include "input.h"
 #include "hud.h"
 #include "gfx.h"
+#include "shellwide.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,6 +124,7 @@ void mapTo(float sx, float sy)
 	if (zoomMap(sx, sy, zx, zy)) { x = (int)zx; y = (int)zy; }
 	curX = std::max(0, std::min(bw - 1, x));
 	curY = std::max(0, std::min(bh - 1, y));
+	shellwide::toGame(curX, curY);   // wide menus: the panel, the page and message boxes back to where the game has them
 	rt::uiUnmap(curX, curY);   // enlarged HUD panels: back to where the game has them
 }
 

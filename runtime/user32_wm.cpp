@@ -17,6 +17,7 @@
 
 #include "input.h"
 #include "rt.h"
+#include "shellwide.h"
 #include "ddraw.h"
 
 using namespace rt;
@@ -771,6 +772,8 @@ void testInput()
 				input::post(kMain, WM_KEYUP, (uint32_t)t.vk, t.vk == 27 ? 0xC0010001u : 0xC0000001u);
 				continue;
 			}
+			// RA2_CLICKSHOWN: points of the picture as shown (wide menus), like touches
+			if (static const bool shown = getenv("RA2_CLICKSHOWN") != nullptr; shown && t.phase == 0) shellwide::toGame(t.x, t.y);
 			uint32_t lp = (uint32_t)(t.x & 0xffff) | ((uint32_t)t.y << 16);
 			if (t.phase == 1) { input::post(kMain, WM_LBUTTONUP, 0, lp); continue; }
 			log("test click at %d,%d", t.x, t.y);
@@ -1208,6 +1211,31 @@ IMP_ID(U, "KillTimer", KillTimer, 8)
 	std::lock_guard<std::recursive_mutex> l(mu);
 	timers.erase(std::remove_if(timers.begin(), timers.end(), [&](const Timer& t) { return t.hwnd == ARG(0) && t.id == ARG(1); }), timers.end());
 	SET(1);
+}
+
+void rt::shellControls(std::vector<shellwide::Rect>& buttons, std::vector<shellwide::Rect>& others)
+{
+	std::lock_guard<std::recursive_mutex> l(mu);
+	for (auto& [h, w] : wins)
+	{
+		if (w.destroyed || !w.visible() || w.kind == KDialog || w.kind == KGame || !w.parent) continue;
+		Win* p = get(w.parent);
+		if (!p || p->kind != KDialog || !p->visible() || p->w < 780) continue;
+		int x, y; origin(h, x, y);
+		(w.kind == KButton ? buttons : others).push_back({x, y, w.w, w.h});
+	}
+}
+std::vector<shellwide::Rect> rt::shellPopups()
+{
+	std::lock_guard<std::recursive_mutex> l(mu);
+	std::vector<shellwide::Rect> v;
+	for (auto& [h, w] : wins)
+		if (w.kind == KDialog && w.visible() && !w.destroyed && w.w < 780 && w.h < 580)
+		{
+			int x, y; origin(h, x, y);
+			v.push_back({x, y, w.w, w.h});
+		}
+	return v;
 }
 
 bool rt::shellActive()
