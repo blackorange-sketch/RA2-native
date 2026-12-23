@@ -29,6 +29,8 @@ struct Page
 	std::vector<uint16_t> base;   // the same picture where the controls' 800x600 are (px, unless the art is off it)
 	std::vector<uint16_t> wide;   // its page part spread to the left area (made when first needed)
 };
+constexpr int kBattleBar = 32;  // the bar under a battle
+struct BattlePage { int w = 0, h = 0; std::vector<uint16_t> base, wide; } battlePage;
 std::mutex mu;
 std::list<Page> pages;          // the latest first
 std::vector<uint16_t> out, clean, view, movie, movieWide;
@@ -105,7 +107,7 @@ std::vector<Slot> slots(int ox, int oy, std::vector<Rect>* others = nullptr)
 	if (others) *others = o;
 	return v;
 }
-// how much of the area is the same in both pictures, 0..100 (every 7th column of every 9th row; black in b does not count)
+// the menu's 800x600 of a picture, its corner at (x0, y0)
 void crop(const uint16_t* px, int w, int h, int pitch, int x0, int y0, std::vector<uint16_t>& v)
 {
 	v.assign(W * H, 0);
@@ -122,6 +124,7 @@ int frameLike(const uint16_t* a, const uint16_t* b)
 			if (uint16_t v = b[y * W + x]) { n++; eq += a[y * W + x] == v; }
 	return n ? eq * 100 / n : 0;
 }
+// how much of the area is the same in both pictures, 0..100 (every 7th column of every 9th row; black in b does not count)
 int same(const uint16_t* a, const uint16_t* b, int x0, int y0, int x1, int y1)
 {
 	int n = 0, eq = 0;
@@ -133,17 +136,18 @@ int same(const uint16_t* a, const uint16_t* b, int x0, int y0, int x1, int y1)
 
 void setWidth(int w) { wantW = w; }
 
-void pageDrawn(const uint16_t* px, int w, int h, int pitch, int ax, int ay)
+void pageDrawn(const uint16_t* px, int w, int h, int pitch, int ax, int ay, bool more)
 {
 	if (w < W || h < H || wantW <= W) return;
 	std::lock_guard<std::mutex> l(mu);
+	if (more && !pages.empty() && pages.front().w == w && pages.front().h == h) pages.pop_front();
 	Page p;
 	p.w = w; p.h = h;
 	crop(px, w, h, pitch, ax, ay, p.px);
 	crop(px, w, h, pitch, (w - W) / 2, (h - H) / 2, p.base);
 	// no status bar (Red Alert 2 leaves it out of the larger pictures): one made of the page's metal frame
-	bool bar = false;
-	for (int y = kPageH; y < H; y++) for (int x = 0; x < kPage; x += 3) bar |= p.px[y * W + x] != 0;
+	bool bar = false;   // (what is there are remains of a battle)
+	if (ay == (h - H) / 2) for (int y = kPageH; y < H; y++) for (int x = 0; x < kPage; x += 3) bar |= p.px[y * W + x] != 0;
 	if (!bar)
 		for (int y = 0; y < H - kPageH; y++)
 		{
@@ -151,9 +155,74 @@ void pageDrawn(const uint16_t* px, int w, int h, int pitch, int ax, int ay)
 			for (int x = 0; x < kPage; x++) p.px[(kPageH + y) * W + x] = s == kPageH / 2 && x >= 8 && x < kPage - 8 ? 0 : p.px[s * W + x];
 		}
 	for (auto it = pages.begin(); it != pages.end(); ++it)
-		if (it->w == w && it->h == h && !memcmp(it->px.data(), p.px.data(), W * H * 2)) { pages.splice(pages.begin(), pages, it); return; }
+		if (it->w == w && it->h == h && !memcmp(it->px.data(), p.px.data(), W * H * 2)) { it->base = std::move(p.base); pages.splice(pages.begin(), pages, it); return; }
 	pages.push_front(std::move(p));
-	if (pages.size() > 6) pages.pop_back();
+	if (pages.size() > 8) pages.pop_back();
+}
+
+void battlePageDrawn(const uint16_t* px, int w, int h, int pitch)
+{
+	if (wantW <= W || w <= W || h < H) return;
+	std::lock_guard<std::mutex> l(mu);
+	BattlePage& p = battlePage;
+	std::vector<uint16_t> now((size_t)w * h);
+	for (int y = 0; y < h; y++) memcpy(&now[(size_t)y * w], (const uint8_t*)px + (size_t)y * pitch, (size_t)w * 2);
+	if (p.w == w && p.h == h && p.base == now) return;
+	p.w = w; p.h = h; p.base = std::move(now);
+	const int left = w - kPanel, barY = h - kBattleBar;
+	// how far the art goes
+	int aw = 0, ah = 0;
+	for (int y = 0; y < barY; y++)
+		for (int x = left - 1; x >= 0; x--) if (p.base[(size_t)y * w + x]) { aw = std::max(aw, x + 1); ah = y + 1; break; }
+	p.wide.clear();
+	if (aw < 400 || ah < 300 || (aw >= left - 4 && ah >= barY - 4)) return;   // nothing there, or nothing missing
+	p.wide = p.base;
+	const float am = (float)aw - 2 * kEdge, lm = (float)left - 2 * kEdge, ratio = lm / am, mid = 1.f + (ratio - 1.f) * 0.5f, a = std::min(1.4f, ratio / mid);
+	std::vector<int> map(left);
+	for (int x = 0; x < left; x++)
+	{
+		float t = (x - kEdge + 0.5f) / lm * 2.f - 1.f;
+		float s = x < kEdge ? (float)x : x >= left - kEdge ? (float)(aw - (left - x)) : kEdge + (a * t + (1.f - a) * t * t * t + 1.f) * 0.5f * am - 0.5f;
+		map[x] = (int)(std::max(0.f, std::min((float)aw - 1.001f, s)) * 256.f);
+	}
+	for (int y = 0; y < barY; y++)
+	{
+		// (lower than the battle: its upper and lower frame as they are, the rest a little longer)
+		int sy = ah >= barY - 4 || y < kEdge ? y : y >= barY - kEdge ? ah - (barY - y) : kEdge + (y - kEdge) * (ah - 2 * kEdge) / (barY - 2 * kEdge);
+		spreadRow(&p.base[(size_t)std::min(sy, ah - 1) * w], &p.wide[(size_t)y * w], left, map);
+	}
+	for (int y = barY; y < h; y++)   // the bar under it: its even middle goes on up to the end piece
+	{
+		uint16_t* d = &p.wide[(size_t)y * w];
+		int gap = left;
+		for (int yy = barY; yy < h; yy++) { int x = aw; while (x < left && !p.base[(size_t)yy * w + x]) x++; gap = std::min(gap, x); }
+		for (int x = aw; x < gap; x++) d[x] = d[x - 200];
+	}
+}
+
+namespace
+{
+const uint16_t* composeBattle(const uint16_t* px, int w, int h, int pitch, int& outW, int& outH, int& outPitch)
+{
+	const BattlePage& p = battlePage;
+	if (p.w != w || p.h != h || p.wide.empty() || !rt::shellActive()) return nullptr;
+	const int left = w - kPanel;
+	int n = 0, eq = 0;
+	for (int y = 0; y < h; y += 9)
+		for (int x = 0; x < left; x += 7)
+			if (uint16_t v = p.base[(size_t)y * w + x]) { n++; eq += *((const uint16_t*)((const uint8_t*)px + (size_t)y * pitch) + x) == v; }
+	if (!n || eq * 100 / n < 30) return nullptr;
+	out.resize((size_t)w * h);
+	for (int y = 0; y < h; y++)
+	{
+		const uint16_t *s = (const uint16_t*)((const uint8_t*)px + (size_t)y * pitch), *b = &p.base[(size_t)y * w], *a = &p.wide[(size_t)y * w];
+		uint16_t* d = &out[(size_t)y * w];
+		for (int x = 0; x < left; x++) d[x] = s[x] == b[x] ? a[x] : s[x];
+		memcpy(d + left, s + left, kPanel * 2);
+	}
+	outW = w; outH = h; outPitch = w * 2;
+	return out.data();
+}
 }
 
 const uint16_t* compose(const uint16_t* px, int w, int h, int pitch, int& outW, int& outH, int& outPitch)
@@ -174,7 +243,7 @@ const uint16_t* compose(const uint16_t* px, int w, int h, int pitch, int& outW, 
 	const Page* frame = nullptr; int like = 39;
 	for (auto& p : pages)
 		if (p.w == w && p.h == h) { int m = std::max(frameLike(view.data(), p.base.data()), same(view.data(), p.base.data(), 0, 0, kPage, kPageH)); if (m > like) { like = m; frame = &p; } }
-	if (!frame) { shownW = 0; clean.clear(); return nullptr; }
+	if (!frame) { shownW = 0; clean.clear(); return composeBattle(px, w, h, pitch, outW, outH, outPitch); }
 	const uint16_t* game = px; const int gamePitch = pitch;
 	px = view.data(); pitch = W * 2;
 
@@ -202,6 +271,14 @@ const uint16_t* compose(const uint16_t* px, int w, int h, int pitch, int& outW, 
 	makeMap(left);
 	out.resize((size_t)ow * H);
 
+	// Red Alert 2's larger pictures keep parts of the battle where the page's art does not reach: there only controls count
+	std::vector<Rect> ctl;
+	if (ox || oy) { rt::shellControls(ctl, ctl); for (auto& c : ctl) { c.x -= ox; c.y -= oy; } }
+	const int artEnd = ox || oy ? kPageH - oy : H;
+	auto isControl = [&](int x, int y) {
+		for (auto& c : ctl) if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) return true;
+		return false;
+	};
 	// the page: on a known background its controls are what differs from it; a page that matches none (the main
 	// menu's film) is spread as a whole
 	Page* bg = nullptr; int best = 30;
@@ -219,7 +296,7 @@ const uint16_t* compose(const uint16_t* px, int w, int h, int pitch, int& outW, 
 			memcpy(d, &bg->wide[(size_t)y * left], (size_t)left * 2);
 			const uint16_t *s = &clean[y * W], *b = &bg->base[y * W];
 			if (!memcmp(s, b, kPage * 2)) continue;
-			for (int x = 0; x < kPage; x++) if (s[x] != b[x]) d[off + x] = s[x];
+			for (int x = 0; x < kPage; x++) if (s[x] != b[x] && (y < artEnd || isControl(x, y))) d[off + x] = s[x];
 		}
 	}
 	else
@@ -241,7 +318,7 @@ const uint16_t* compose(const uint16_t* px, int w, int h, int pitch, int& outW, 
 		memcpy(d, b, kBarCap * 2);
 		for (int x = kBarCap; x < left - kBarCap; x++) d[x] = b[kBarCap + (int)((int64_t)(x - kBarCap) * (kPage - 2 * kBarCap) / (left - 2 * kBarCap))];
 		memcpy(d + left - kBarCap, b + kPage - kBarCap, kBarCap * 2);
-		if (y >= kPageH + 2) for (int x = 0; x < kPage; x++) if (s[x] != b0[x]) d[x] = s[x];   // (the film covers two lines of it)
+		if (y >= kPageH + 2) for (int x = 0; x < kPage; x++) if (s[x] != b0[x] && (y < artEnd || isControl(x, y))) d[x] = s[x];   // (the film covers two lines of it)
 	}
 	// the button panel
 	for (int y = 0; y < H; y++)

@@ -14,7 +14,10 @@ void setWidth(int w);
 // the game has drawn a page's background and frame (before its controls) into this picture, their corner at (ax, ay).
 // Yuri's Revenge has 800x600 pictures for its menus; Red Alert 2 has them in the middle of a picture as large as its
 // battles, with the art at the top and the controls in the middle: both are put together again here
-void pageDrawn(const uint16_t* px, int w, int h, int pitch, int ax, int ay);
+void pageDrawn(const uint16_t* px, int w, int h, int pitch, int ax, int ay, bool more = false);   // more: parts added to the page just drawn
+// the same for the menus opened in a battle: they have the battle's size, the page's art (made for 1024x768) at the left
+// and the side bar at the right; on wider screens the space between stays black. The art is spread over it
+void battlePageDrawn(const uint16_t* px, int w, int h, int pitch);
 // the picture to show instead of the game's (nullptr: show the game's own); valid until the next call
 const uint16_t* compose(const uint16_t* px, int w, int h, int pitch, int& outW, int& outH, int& outPitch);
 // a point of the shown picture -> the game's picture (unchanged while the menu is not rebuilt)

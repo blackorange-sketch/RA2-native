@@ -562,12 +562,19 @@ void ra3_hook_after(CPU* c, uint32_t fn, uint32_t a0, uint32_t a1, uint32_t a2, 
 		rt::log("game: %s", s.c_str());
 		return;
 	}
-	if (fn == gb::kPageFn)   // a menu page's background was drawn: wide menus are built from it
+	// a menu page's background was drawn: wide menus are built from it
+	bool page = false, more = false;
+	for (uint32_t f : gb::kPageFns) page |= fn == f;
+	for (uint32_t f : gb::kPageMoreFns) more |= fn == f;
+	if (page || more || fn == gb::kBattlePageFn)
 	{
 		int w, h, pitch;
 		uint32_t pos = guest::load<uint32_t>(gb::kPagePos);
 		if (const uint16_t* px = ddraw::pixelsOf(ecx, w, h, pitch))
-			shellwide::pageDrawn(px, w, h, pitch, pos ? guest::load<int32_t>(pos) : (w - 800) / 2, pos ? guest::load<int32_t>(pos + 4) : (h - 600) / 2);
+		{
+			if (fn == gb::kBattlePageFn) shellwide::battlePageDrawn(px, w, h, pitch);
+			else shellwide::pageDrawn(px, w, h, pitch, pos ? guest::load<int32_t>(pos) : (w - 800) / 2, pos ? guest::load<int32_t>(pos + 4) : (h - 600) / 2, more);
+		}
 		else { static int n = 0; if (n++ < 3) rt::log("shellwide: page drawn into %08x (vtable %08x), pixels not found", ecx, guest::load<uint32_t>(ecx)); }
 		return;
 	}
