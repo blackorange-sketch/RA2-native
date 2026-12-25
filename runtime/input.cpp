@@ -87,31 +87,34 @@ void push(uint32_t msg, uint32_t wp, uint32_t lp, int gapMs)
 uint32_t mouseFlags() { return (lDown ? 1u : 0u) | (rDown ? 2u : 0u) | (mDown ? 0x10u : 0u) | (keys[0x10] ? 4u : 0u) | (keys[0x11] ? 8u : 0u); }
 uint32_t xy() { return (uint32_t)(curX & 0xffff) | ((uint32_t)(curY & 0xffff) << 16); }
 
-// pinch zoom of battles (display only, up to 2x): the battlefield part of the picture is magnified, the tab row on top
-// and the sidebar on the right stay as they are. zox, zoy: the shown part's corner within the battlefield
-constexpr int kSideW = 168, kTabH = 16;
+// pinch zoom of battles (display only, up to 2x): the battlefield part of the picture is magnified, the button bar under
+// it and the sidebar on the right stay as they are. zox, zoy: the shown part's corner within the battlefield
+constexpr int kSideW = 168, kBarH = 32;
 float zoom = 1.f, zox = 0, zoy = 0;
-bool zoomed() { return zoom > 1.001f && !rt::shellActive() && bw > kSideW * 2 && bh > kTabH * 4; }
+bool zoomDrag = false;   // the last point was on the magnified battlefield (a drag from there stays there)
+bool zoomed() { return zoom > 1.001f && !rt::shellActive() && bw > kSideW * 2 && bh > kBarH * 4; }
 void zoomClamp()
 {
-	float tw = (float)(bw - kSideW), th = (float)(bh - kTabH);
+	float tw = (float)(bw - kSideW), th = (float)(bh - kBarH);
 	zox = std::max(0.f, std::min(tw - tw / zoom, zox));
 	zoy = std::max(0.f, std::min(th - th / zoom, zoy));
 }
-// screen -> picture through the zoom (false: outside the battlefield, map linearly)
-bool zoomMap(float sx, float sy, float& px, float& py)
+// screen -> picture through the zoom (false: outside the battlefield, map linearly); held: a drag is going on
+bool zoomMap(float sx, float sy, float& px, float& py, bool held)
 {
-	if (!zoomed()) return false;
+	if (!zoomed()) return zoomDrag = false;
 	float fx = (sx - vx) * bw / std::max(1, vw), fy = (sy - vy) * bh / std::max(1, vh);
-	if (fx >= bw - kSideW || fy < kTabH) return false;
-	px = zox + fx / zoom; py = kTabH + zoy + (fy - kTabH) / zoom;
-	return true;
+	const float fw = (float)(bw - kSideW), fh = (float)(bh - kBarH);
+	if (held && zoomDrag) { fx = std::min(fx, fw - 1); fy = std::min(fy, fh - 1); }   // (a selection box over the bar)
+	if (fx >= fw || fy >= fh) return zoomDrag = false;
+	px = zox + fx / zoom; py = zoy + fy / zoom;
+	return zoomDrag = true;
 }
 // the pinch: scale by f around the screen point (sx, sy), which keeps showing the same spot
 void zoomBy(float f, float sx, float sy)
 {
 	if (rt::shellActive()) return;
-	float fx = (sx - vx) * bw / std::max(1, vw), fy = (sy - vy) * bh / std::max(1, vh) - kTabH;
+	float fx = (sx - vx) * bw / std::max(1, vw), fy = (sy - vy) * bh / std::max(1, vh);
 	float px = zox + fx / zoom, py = zoy + fy / zoom;
 	zoom = std::max(1.f, std::min(2.f, zoom * f));
 	zox = px - fx / zoom; zoy = py - fy / zoom;
@@ -121,7 +124,7 @@ void mapTo(float sx, float sy)
 {
 	float zx, zy;
 	int x = (int)((sx - vx) * bw / std::max(1, vw)), y = (int)((sy - vy) * bh / std::max(1, vh));
-	if (zoomMap(sx, sy, zx, zy)) { x = (int)zx; y = (int)zy; }
+	if (zoomMap(sx, sy, zx, zy, lDown)) { x = (int)zx; y = (int)zy; }
 	curX = std::max(0, std::min(bw - 1, x));
 	curY = std::max(0, std::min(bh - 1, y));
 	shellwide::toGame(curX, curY);   // wide menus: the panel, the page and message boxes back to where the game has them
@@ -678,10 +681,10 @@ std::vector<gfx::Piece> zoomPieces()
 	std::lock_guard<std::mutex> g(mu);
 	if (!zoomed()) return {};
 	zoomClamp();
-	float W = (float)bw, H = (float)bh, tw = bw - kSideW, th = bh - kTabH;
-	return {{0, 0, tw / W, kTabH / H, 0, 0, tw / W, kTabH / H},                                         // tab row
-		{0, kTabH / H, tw / W, th / H, zox / W, (kTabH + zoy) / H, tw / zoom / W, th / zoom / H},   // battlefield
-		{tw / W, 0, kSideW / W, 1, tw / W, 0, kSideW / W, 1}};                                       // sidebar
+	float W = (float)bw, H = (float)bh, tw = bw - kSideW, th = bh - kBarH;
+	return {{0, 0, tw / W, th / H, zox / W, zoy / H, tw / zoom / W, th / zoom / H},   // battlefield
+		{0, th / H, tw / W, kBarH / H, 0, th / H, tw / W, kBarH / H},                 // the button bar under it
+		{tw / W, 0, kSideW / W, 1, tw / W, 0, kSideW / W, 1}};                        // sidebar
 }
 void setView(int x, int y, int w, int h, int backW, int backH) { vx = x; vy = y; vw = w; vh = h; bw = backW; bh = backH; }
 
